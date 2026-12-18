@@ -1,0 +1,7 @@
+node_modules
+dist
+build
+coverage
+.venv
+__pycache__
+pnpm-lock.yaml

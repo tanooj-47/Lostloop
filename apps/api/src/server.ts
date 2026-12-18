@@ -1,0 +1,53 @@
+import { createApp } from "./app.js";
+import { getEnv } from "./config/env.js";
+import { logger } from "./config/logger.js";
+import { closeRedis } from "./config/redis.js";
+import { closePool } from "./db/pool.js";
+
+const env = getEnv();
+const app = createApp();
+
+const server = app.listen(env.API_PORT, env.API_HOST, () => {
+  logger.info(
+    { host: env.API_HOST, port: env.API_PORT, env: env.NODE_ENV },
+    "LostLoop API server listening",
+  );
+});
+
+let isShuttingDown = false;
+
+async function shutdown(signal: string): Promise<void> {
+  if (isShuttingDown) {
+    return;
+  }
+  isShuttingDown = true;
+  logger.info({ signal }, "Graceful shutdown initiated");
+
+  server.close(async (serverErr) => {
+    if (serverErr) {
+      logger.error({ err: serverErr }, "Error closing HTTP server");
+    }
+
+    try {
+      await Promise.all([closePool(), closeRedis()]);
+      logger.info("PostgreSQL pool and Redis client closed");
+      process.exit(serverErr ? 1 : 0);
+    } catch (poolErr) {
+      logger.error({ err: poolErr }, "Error closing infrastructure connections");
+      process.exit(1);
+    }
+  });
+
+  setTimeout(() => {
+    logger.error("Forced shutdown after timeout");
+    process.exit(1);
+  }, 10_000).unref();
+}
+
+process.on("SIGINT", () => {
+  void shutdown("SIGINT");
+});
+
+process.on("SIGTERM", () => {
+  void shutdown("SIGTERM");
+});

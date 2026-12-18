@@ -1,0 +1,55 @@
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app.api.routes.health import router as health_router
+from app.core.config import get_settings
+from app.core.logging import configure_logging
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    logger = configure_logging(settings.log_level)
+    logger.info(
+        "LostLoop AI service starting (environment=%s, version=%s)",
+        settings.environment,
+        settings.service_version,
+    )
+    yield
+    logger.info("LostLoop AI service shutting down")
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title="LostLoop AI Service",
+        version=settings.service_version,
+        description="AI embedding and matching service foundation for LostLoop",
+        lifespan=lifespan,
+    )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "success": False,
+                "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "Request validation failed",
+                    "details": exc.errors(),
+                },
+            },
+        )
+
+    app.include_router(health_router)
+    return app
+
+
+app = create_app()

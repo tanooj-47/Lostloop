@@ -1,0 +1,53 @@
+:root {
+  /* Brand Navy Surfaces */
+  --ll-navy-950: #060e1a;
+  --ll-navy-900: #0a1628;
+  --ll-navy-800: #11223d;
+  --ll-navy-700: #1a3256;
+
+  /* Light Workspace Surfaces */
+  --ll-bg-canvas: #f5f7fb;
+  --ll-bg-surface: #ffffff;
+  --ll-bg-subtle: #eef2f8;
+
+  /* Text */
+  --ll-text-primary: #0f172a;
+  --ll-text-secondary: #475569;
+  --ll-text-muted: #64748b;
+  --ll-text-inverse: #f8fafc;
+  --ll-text-inverse-muted: #94a3b8;
+
+  /* Borders */
+  --ll-border-subtle: #e2e8f0;
+  --ll-border-strong: #cbd5e1;
+
+  /* Accents */
+  --ll-accent-primary: #2563eb;
+  --ll-accent-primary-hover: #1d4ed8;
+  --ll-accent-sky: #0ea5e9;
+  --ll-accent-soft: #eff6ff;
+
+  /* Status */
+  --ll-status-ok-bg: #ecfdf5;
+  --ll-status-ok-text: #047857;
+  --ll-status-ok-border: #a7f3d0;
+
+  --ll-status-warn-bg: #fffbeb;
+  --ll-status-warn-text: #b45309;
+  --ll-status-warn-border: #fde68a;
+
+  --ll-status-err-bg: #fef2f2;
+  --ll-status-err-text: #b91c1c;
+  --ll-status-err-border: #fecaca;
+
+  /* Typography */
+  --ll-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --ll-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Radius & Elevation */
+  --ll-radius-sm: 6px;
+  --ll-radius-md: 10px;
+  --ll-radius-lg: 14px;
+  --ll-shadow-sm: 0 1px 2px rgba(10, 22, 40, 0.05);
+  --ll-shadow-md: 0 6px 20px rgba(10, 22, 40, 0.07);
+}
