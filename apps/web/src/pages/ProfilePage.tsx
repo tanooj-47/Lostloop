@@ -1,14 +1,15 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
+import type { NotificationPreferences } from "@lostloop/shared";
 import { Badge } from "../components/ui/Badge.js";
 import { Button } from "../components/ui/Button.js";
 import { Card, CardDescription, CardHeader, CardTitle } from "../components/ui/Card.js";
 import { Input } from "../components/ui/Input.js";
 import { useAuth } from "../context/AuthContext.js";
-import { ApiClientError } from "../lib/api-client.js";
+import { ApiClientError, apiRequest } from "../lib/api-client.js";
 
 export function ProfilePage() {
-  const { user, updateProfile, logout, logoutAll } = useAuth();
+  const { user, accessToken, updateProfile, logout, logoutAll } = useAuth();
   const navigate = useNavigate();
 
   const [fullName, setFullName] = useState(user?.fullName ?? "");
@@ -16,6 +17,68 @@ export function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
+  const [prefsLoading, setPrefsLoading] = useState(true);
+  const [prefsSaving, setPrefsSaving] = useState(false);
+  const [prefsMessage, setPrefsMessage] = useState<string | null>(null);
+  const [prefsError, setPrefsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!accessToken) {
+      setPrefsLoading(false);
+      return;
+    }
+    let active = true;
+    setPrefsLoading(true);
+    setPrefsError(null);
+    apiRequest<NotificationPreferences>("/notifications/preferences", { accessToken })
+      .then((data) => {
+        if (active) setPrefs(data);
+      })
+      .catch((err) => {
+        if (active) {
+          setPrefsError(
+            err instanceof ApiClientError ? err.message : "Failed to load notification preferences.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setPrefsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [accessToken]);
+
+  const handleSavePreferences = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!prefs || !accessToken) return;
+    setPrefsSaving(true);
+    setPrefsMessage(null);
+    setPrefsError(null);
+    try {
+      const updated = await apiRequest<NotificationPreferences>("/notifications/preferences", {
+        method: "PATCH",
+        accessToken,
+        withCsrf: true,
+        body: {
+          inAppEnabled: prefs.inAppEnabled,
+          emailEnabled: prefs.emailEnabled,
+          matchEmailEnabled: prefs.matchEmailEnabled,
+          claimEmailEnabled: prefs.claimEmailEnabled,
+        },
+      });
+      setPrefs(updated);
+      setPrefsMessage("Notification preferences saved.");
+    } catch (err) {
+      setPrefsError(
+        err instanceof ApiClientError ? err.message : "Failed to save notification preferences.",
+      );
+    } finally {
+      setPrefsSaving(false);
+    }
+  };
 
   if (!user) {
     return null;
@@ -161,6 +224,101 @@ export function ProfilePage() {
             Sign Out All Devices
           </Button>
         </div>
+      </Card>
+
+      <Card className="ll-col-12">
+        <CardHeader>
+          <div>
+            <CardTitle>Notification Preferences</CardTitle>
+            <CardDescription>
+              Control in-app alerts and email delivery for AI matches and ownership claims.
+            </CardDescription>
+          </div>
+        </CardHeader>
+
+        {prefsError ? (
+          <div className="ll-alert ll-alert--error" role="alert">
+            {prefsError}
+          </div>
+        ) : null}
+
+        {prefsMessage ? (
+          <div className="ll-alert ll-alert--ok" role="status">
+            {prefsMessage}
+          </div>
+        ) : null}
+
+        {prefsLoading ? (
+          <p className="ll-card-description" role="status">
+            Loading notification preferences...
+          </p>
+        ) : prefs ? (
+          <form className="ll-form" onSubmit={(e) => void handleSavePreferences(e)}>
+            <label className="ll-toggle-row">
+              <span>
+                <strong style={{ display: "block", fontSize: 14 }}>In-App Notifications</strong>
+                <span style={{ fontSize: 13, color: "var(--ll-text-muted)" }}>
+                  Show alerts in the LostLoop notification bell for matches and claims.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={prefs.inAppEnabled}
+                onChange={(e) => setPrefs({ ...prefs, inAppEnabled: e.target.checked })}
+              />
+            </label>
+
+            <label className="ll-toggle-row">
+              <span>
+                <strong style={{ display: "block", fontSize: 14 }}>Email Notifications</strong>
+                <span style={{ fontSize: 13, color: "var(--ll-text-muted)" }}>
+                  Master toggle for all LostLoop notification emails.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={prefs.emailEnabled}
+                onChange={(e) => setPrefs({ ...prefs, emailEnabled: e.target.checked })}
+              />
+            </label>
+
+            <label className="ll-toggle-row">
+              <span>
+                <strong style={{ display: "block", fontSize: 14 }}>Potential AI Match Emails</strong>
+                <span style={{ fontSize: 13, color: "var(--ll-text-muted)" }}>
+                  Receive an email when a high-confidence AI match is detected.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={prefs.matchEmailEnabled}
+                disabled={!prefs.emailEnabled}
+                onChange={(e) => setPrefs({ ...prefs, matchEmailEnabled: e.target.checked })}
+              />
+            </label>
+
+            <label className="ll-toggle-row">
+              <span>
+                <strong style={{ display: "block", fontSize: 14 }}>Claim Activity Emails</strong>
+                <span style={{ fontSize: 13, color: "var(--ll-text-muted)" }}>
+                  Receive emails when claims are submitted, approved, rejected, or withdrawn.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={prefs.claimEmailEnabled}
+                disabled={!prefs.emailEnabled}
+                onChange={(e) => setPrefs({ ...prefs, claimEmailEnabled: e.target.checked })}
+              />
+            </label>
+
+            <div>
+              <Button type="submit" variant="primary" disabled={prefsSaving}>
+                {prefsSaving ? "Saving Preferences..." : "Save Notification Preferences"}
+              </Button>
+            </div>
+          </form>
+        ) : null}
       </Card>
     </div>
   );

@@ -354,6 +354,52 @@ test.describe("LostLoop Full Browser QA E2E", () => {
       await claimantPage.getByRole("button", { name: "Dismiss Match" }).click();
       await expect(claimantPage.getByText("DISMISSED")).toBeVisible();
 
+      // 8. Phase 6: Notifications Bell, Mark All Read, Mailpit Delivery & Preferences
+      await finderPage.reload();
+      await expect(finderPage.getByTestId("notif-unread-badge")).toBeVisible();
+      await finderPage.getByRole("button", { name: /Notifications/i }).click();
+      await expect(finderPage.getByText("New Ownership Claim Received").first()).toBeVisible();
+      await finderPage.getByRole("button", { name: "Mark all read" }).click();
+      await expect(finderPage.getByTestId("notif-unread-badge")).not.toBeVisible();
+
+      // Verify Mailpit received claim-approved email without leaking private reviewer notes
+      let approvedEmailText = "";
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const listRes = await fetch(`${MAILPIT_URL}/messages?limit=30`);
+        const listJson = (await listRes.json()) as {
+          messages: Array<{ ID: string; Subject: string; To: Array<{ Address: string }> }>;
+        };
+        const emailMatch = listJson.messages.find(
+          (m) =>
+            m.To.some((t) => t.Address.toLowerCase() === claimantEmail.toLowerCase()) &&
+            m.Subject.toLowerCase().includes("approved"),
+        );
+        if (emailMatch) {
+          const detailJson = (await (
+            await fetch(`${MAILPIT_URL}/message/${emailMatch.ID}`)
+          ).json()) as { Text: string };
+          approvedEmailText = detailJson.Text;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      expect(approvedEmailText).toContain("/claims/");
+      expect(approvedEmailText).not.toContain("Clasp engraving verified.");
+
+      // Verify Notification Preferences persistence on /profile
+      await claimantPage.goto("/profile");
+      const matchEmailCheckbox = claimantPage.getByRole("checkbox", {
+        name: /Potential AI Match Emails/i,
+      });
+      await expect(matchEmailCheckbox).toBeChecked();
+      await matchEmailCheckbox.uncheck();
+      await claimantPage.getByRole("button", { name: "Save Notification Preferences" }).click();
+      await expect(claimantPage.getByText("Notification preferences saved.")).toBeVisible();
+      await claimantPage.reload();
+      await expect(
+        claimantPage.getByRole("checkbox", { name: /Potential AI Match Emails/i }),
+      ).not.toBeChecked();
+
       // Verify API health endpoint directly
       const healthRes = await fetch(`${API_URL}/health`);
       expect(healthRes.status).toBe(200);

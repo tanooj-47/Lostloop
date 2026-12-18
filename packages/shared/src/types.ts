@@ -219,3 +219,42 @@ export interface PaginatedMatches {
     totalPages: number;
   };
 }
+
+export type NotificationType =
+  | "NEW_POTENTIAL_MATCH"
+  | "NEW_CLAIM"
+  | "CLAIM_APPROVED"
+  | "CLAIM_REJECTED"
+  | "CLAIM_WITHDRAWN"
+  | "MATCH_RESOLVED";
+
+export interface NotificationItem {
+  id: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  relatedReportId: string | null;
+  relatedClaimId: string | null;
+  relatedMatchId: string | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface PaginatedNotifications {
+  items: NotificationItem[];
+  unreadCount: number;
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface NotificationPreferences {
+  inAppEnabled: boolean;
+  emailEnabled: boolean;
+  matchEmailEnabled: boolean;
+  claimEmailEnabled: boolean;
+  updatedAt: string;
+}

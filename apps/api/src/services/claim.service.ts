@@ -12,6 +12,11 @@ import { getPool } from "../db/pool.js";
 import { AppError } from "../errors/app-error.js";
 import { detectValidatedImageType } from "../utils/image-validation.js";
 import { markMatchClaimSubmitted, resolveMatchesForReport } from "./matching/matching.service.js";
+import { recordNotificationEvent } from "./notifications/notification.service.js";
+import {
+  enqueueNotificationOutbox,
+  enqueueNotificationOutboxBatch,
+} from "./notifications/queue.js";
 import { getEvidenceStorageProvider } from "./storage/index.js";
 
 interface ClaimJoinedRow {
@@ -161,10 +166,11 @@ export async function submitClaim(
   const reportRes = await pool.query<{
     id: string;
     user_id: string;
+    title: string;
     report_type: string;
     status: string;
   }>(
-    `SELECT id, user_id, report_type, status
+    `SELECT id, user_id, title, report_type, status
      FROM item_reports
      WHERE id = $1 AND deleted_at IS NULL`,
     [input.reportId],
@@ -209,8 +215,11 @@ export async function submitClaim(
   }
 
   let insertedId: string;
+  let outboxId: string | null = null;
+  const client = await pool.connect();
   try {
-    const insertRes = await pool.query<{ id: string }>(
+    await client.query("BEGIN");
+    const insertRes = await client.query<{ id: string }>(
       `INSERT INTO claims (report_id, claimant_user_id, linked_lost_report_id, description, identifying_details)
        VALUES ($1, $2, $3, $4, $5)
        RETURNING id`,
@@ -223,7 +232,23 @@ export async function submitClaim(
       ],
     );
     insertedId = insertRes.rows[0]!.id;
+
+    const notif = await recordNotificationEvent(client, {
+      recipientUserId: report.user_id,
+      type: "NEW_CLAIM",
+      title: "New Ownership Claim Received",
+      message: `Someone submitted an ownership claim for your found report "${report.title}". Review the private evidence in LostLoop.`,
+      dedupeKey: `claim_submitted:${insertedId}`,
+      relatedReportId: report.id,
+      relatedClaimId: insertedId,
+      emailSubject: `LostLoop: New ownership claim for "${report.title}"`,
+      actionPath: `/claims/${insertedId}`,
+      actionLabel: "Review Ownership Claim",
+    });
+    outboxId = notif.outboxId;
+    await client.query("COMMIT");
   } catch (err) {
+    await client.query("ROLLBACK");
     if ((err as { code?: string }).code === "23505") {
       throw new AppError("You already have a pending claim for this FOUND report", {
         statusCode: 409,
@@ -231,8 +256,11 @@ export async function submitClaim(
       });
     }
     throw err;
+  } finally {
+    client.release();
   }
 
+  await enqueueNotificationOutbox(outboxId);
   await markMatchClaimSubmitted(input.reportId, input.linkedLostReportId);
   return getClaimById(insertedId, { userId: claimantUserId, role: "USER" });
 }
@@ -483,11 +511,17 @@ export async function withdrawClaim(claimId: string, claimantUserId: string): Pr
   const pool = getPool();
   const client = await pool.connect();
 
+  let outboxId: string | null = null;
   try {
     await client.query("BEGIN");
 
-    const res = await client.query<{ id: string; claimant_user_id: string; status: ClaimStatus }>(
-      "SELECT id, claimant_user_id, status FROM claims WHERE id = $1 FOR UPDATE",
+    const res = await client.query<{
+      id: string;
+      report_id: string;
+      claimant_user_id: string;
+      status: ClaimStatus;
+    }>(
+      "SELECT id, report_id, claimant_user_id, status FROM claims WHERE id = $1 FOR UPDATE",
       [claimId],
     );
     const claim = res.rows[0];
@@ -508,6 +542,28 @@ export async function withdrawClaim(claimId: string, claimantUserId: string): Pr
     }
 
     await client.query("UPDATE claims SET status = 'WITHDRAWN' WHERE id = $1", [claimId]);
+
+    const reportRes = await client.query<{ user_id: string; title: string }>(
+      "SELECT user_id, title FROM item_reports WHERE id = $1",
+      [claim.report_id],
+    );
+    const foundReport = reportRes.rows[0];
+    if (foundReport && foundReport.user_id !== claimantUserId) {
+      const notif = await recordNotificationEvent(client, {
+        recipientUserId: foundReport.user_id,
+        type: "CLAIM_WITHDRAWN",
+        title: "Ownership Claim Withdrawn",
+        message: `A pending ownership claim on your found report "${foundReport.title}" was withdrawn by the claimant.`,
+        dedupeKey: `claim_withdrawn:${claimId}`,
+        relatedReportId: claim.report_id,
+        relatedClaimId: claimId,
+        emailSubject: `LostLoop: Claim withdrawn for "${foundReport.title}"`,
+        actionPath: `/claims/${claimId}`,
+        actionLabel: "View Claim Details",
+      });
+      outboxId = notif.outboxId;
+    }
+
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK");
@@ -516,6 +572,7 @@ export async function withdrawClaim(claimId: string, claimantUserId: string): Pr
     client.release();
   }
 
+  await enqueueNotificationOutbox(outboxId);
   return getClaimById(claimId, { userId: claimantUserId, role: "USER" });
 }
 
@@ -543,8 +600,13 @@ export async function decideClaim(
       throw new AppError("Claim not found", { statusCode: 404, code: "CLAIM_NOT_FOUND" });
     }
 
-    const reportRes = await client.query<{ id: string; user_id: string; status: ReportStatus }>(
-      "SELECT id, user_id, status FROM item_reports WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+    const reportRes = await client.query<{
+      id: string;
+      user_id: string;
+      title: string;
+      status: ReportStatus;
+    }>(
+      "SELECT id, user_id, title, status FROM item_reports WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
       [claim.report_id],
     );
     const report = reportRes.rows[0];
@@ -590,21 +652,63 @@ export async function decideClaim(
       [input.decision, actor.userId, notes, claimId],
     );
 
+    const outboxIds: Array<string | null> = [];
+    const decisionNotif = await recordNotificationEvent(client, {
+      recipientUserId: claim.claimant_user_id,
+      type: input.decision === "APPROVED" ? "CLAIM_APPROVED" : "CLAIM_REJECTED",
+      title:
+        input.decision === "APPROVED"
+          ? "Ownership Claim Approved"
+          : "Ownership Claim Rejected",
+      message:
+        input.decision === "APPROVED"
+          ? `Your ownership claim for "${report.title}" was approved.`
+          : `Your ownership claim for "${report.title}" was not approved.`,
+      dedupeKey: `claim_decision:${claimId}:${input.decision}`,
+      relatedReportId: report.id,
+      relatedClaimId: claimId,
+      emailSubject:
+        input.decision === "APPROVED"
+          ? `LostLoop: Your claim for "${report.title}" was approved`
+          : `LostLoop: Update on your claim for "${report.title}"`,
+      actionPath: `/claims/${claimId}`,
+      actionLabel: "View Claim Status",
+    });
+    outboxIds.push(decisionNotif.outboxId);
+
     if (input.decision === "APPROVED") {
       await client.query("UPDATE item_reports SET status = 'CLOSED' WHERE id = $1", [report.id]);
 
-      await client.query(
+      const rejectedOthers = await client.query<{ id: string; claimant_user_id: string }>(
         `UPDATE claims
          SET status = 'REJECTED',
              reviewer_user_id = $1,
              reviewer_notes = 'Automatically closed because another ownership claim was approved for this item.',
              reviewed_at = NOW()
-         WHERE report_id = $2 AND id <> $3 AND status = 'PENDING'`,
+         WHERE report_id = $2 AND id <> $3 AND status = 'PENDING'
+         RETURNING id, claimant_user_id`,
         [actor.userId, report.id, claimId],
       );
+
+      for (const other of rejectedOthers.rows) {
+        const otherNotif = await recordNotificationEvent(client, {
+          recipientUserId: other.claimant_user_id,
+          type: "CLAIM_REJECTED",
+          title: "Ownership Claim Closed",
+          message: `Your ownership claim for "${report.title}" was closed because another claim for this item was approved.`,
+          dedupeKey: `claim_decision:${other.id}:REJECTED`,
+          relatedReportId: report.id,
+          relatedClaimId: other.id,
+          emailSubject: `LostLoop: Update on your claim for "${report.title}"`,
+          actionPath: `/claims/${other.id}`,
+          actionLabel: "View Claim Status",
+        });
+        outboxIds.push(otherNotif.outboxId);
+      }
     }
 
     await client.query("COMMIT");
+    await enqueueNotificationOutboxBatch(outboxIds);
     if (input.decision === "APPROVED") {
       await resolveMatchesForReport(report.id);
     }

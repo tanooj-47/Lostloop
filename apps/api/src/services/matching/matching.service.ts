@@ -13,6 +13,8 @@ import type {
 } from "@lostloop/shared";
 import { getEnv } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
+import { recordNotificationEvent } from "../notifications/notification.service.js";
+import { enqueueNotificationOutboxBatch } from "../notifications/queue.js";
 import { getPool } from "../../db/pool.js";
 import { AppError } from "../../errors/app-error.js";
 import { getAiClient } from "../ai-client.js";
@@ -493,6 +495,8 @@ export async function processReportMatching(
     .slice(0, env.MATCH_MAX_SUGGESTIONS);
 
   let upserted = 0;
+  let notifiedMatches = 0;
+  const pendingOutboxIds: Array<string | null> = [];
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -556,7 +560,7 @@ export async function processReportMatching(
         );
         upserted += 1;
       } else {
-        await client.query(
+        const insertMatchRes = await client.query<{ id: string }>(
           `INSERT INTO report_matches (
              lost_report_id, found_report_id,
              text_score, image_score, category_score, attribute_score,
@@ -564,7 +568,8 @@ export async function processReportMatching(
              explanations, missing_signals, status,
              lost_content_hash, found_content_hash
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, 'SUGGESTED', $13, $14)`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, 'SUGGESTED', $13, $14)
+           RETURNING id`,
           [
             item.lostReportId,
             item.foundReportId,
@@ -582,11 +587,67 @@ export async function processReportMatching(
             item.foundContentHash,
           ],
         );
+        const newMatchId = insertMatchRes.rows[0]?.id;
         upserted += 1;
+
+        if (
+          newMatchId &&
+          item.relevanceScore >= env.MATCH_NOTIFY_MIN_SCORE &&
+          notifiedMatches < 5
+        ) {
+          const ownersRes = await client.query<{
+            id: string;
+            user_id: string;
+            title: string;
+            report_type: ReportType;
+          }>(
+            `SELECT id, user_id, title, report_type
+             FROM item_reports
+             WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL`,
+            [[item.lostReportId, item.foundReportId]],
+          );
+          const lostOwnerRow = ownersRes.rows.find((r) => r.id === item.lostReportId);
+          const foundOwnerRow = ownersRes.rows.find((r) => r.id === item.foundReportId);
+
+          if (
+            lostOwnerRow &&
+            foundOwnerRow &&
+            lostOwnerRow.user_id !== foundOwnerRow.user_id
+          ) {
+            const pct = Math.round(item.relevanceScore * 100);
+            const lostOutbox = await recordNotificationEvent(client, {
+              recipientUserId: lostOwnerRow.user_id,
+              type: "NEW_POTENTIAL_MATCH",
+              title: "New Potential AI Match",
+              message: `A ${pct}% match was found between your lost report "${lostOwnerRow.title}" and a found item "${foundOwnerRow.title}".`,
+              dedupeKey: `match:${newMatchId}`,
+              relatedReportId: lostOwnerRow.id,
+              relatedMatchId: newMatchId,
+              emailSubject: `LostLoop: New ${pct}% match for "${lostOwnerRow.title}"`,
+              actionPath: `/matches/${newMatchId}`,
+              actionLabel: "Review Potential Match",
+            });
+            const foundOutbox = await recordNotificationEvent(client, {
+              recipientUserId: foundOwnerRow.user_id,
+              type: "NEW_POTENTIAL_MATCH",
+              title: "New Potential AI Match",
+              message: `A ${pct}% match was found between your found report "${foundOwnerRow.title}" and a lost item "${lostOwnerRow.title}".`,
+              dedupeKey: `match:${newMatchId}`,
+              relatedReportId: foundOwnerRow.id,
+              relatedMatchId: newMatchId,
+              emailSubject: `LostLoop: New ${pct}% match for "${foundOwnerRow.title}"`,
+              actionPath: `/matches/${newMatchId}`,
+              actionLabel: "Review Potential Match",
+            });
+            pendingOutboxIds.push(lostOutbox.outboxId, foundOutbox.outboxId);
+            notifiedMatches += 1;
+          }
+        }
       }
     }
 
     await client.query("COMMIT");
+    await enqueueNotificationOutboxBatch(pendingOutboxIds);
   } catch (err) {
     await client.query("ROLLBACK");
     throw err;

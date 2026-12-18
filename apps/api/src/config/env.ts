@@ -60,6 +60,7 @@ const envSchema = z
     MAX_IMAGES_PER_REPORT: z.coerce.number().int().min(1).max(10).default(5),
     MAX_EVIDENCE_FILES_PER_CLAIM: z.coerce.number().int().min(1).max(5).default(3),
     MATCH_MIN_SCORE: z.coerce.number().min(0).max(1).default(0.35),
+    MATCH_NOTIFY_MIN_SCORE: z.coerce.number().min(0).max(1).default(0.6),
     MATCH_MAX_SUGGESTIONS: z.coerce.number().int().min(1).max(50).default(10),
   })
   .superRefine((data, ctx) => {

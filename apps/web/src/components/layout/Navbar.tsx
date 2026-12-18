@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { BRAND } from "@lostloop/shared";
 import { useAuth } from "../../context/AuthContext.js";
+import { NotificationBell } from "../notifications/NotificationBell.js";
 
 export function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -113,6 +114,7 @@ export function Navbar() {
               >
                 Matches
               </NavLink>
+              <NotificationBell onNavigate={closeMenu} />
               <NavLink
                 to="/profile"
                 onClick={closeMenu}
