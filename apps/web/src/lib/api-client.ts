@@ -2,6 +2,14 @@ import type { ApiErrorResponse, ApiSuccessResponse } from "@lostloop/shared";
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4000/api/v1";
 
+export function resolveApiAssetUrl(pathOrUrl: string): string {
+  if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) {
+    return pathOrUrl;
+  }
+  const baseOrigin = API_BASE_URL.replace(/\/api\/v1\/?$/, "");
+  return `${baseOrigin}${pathOrUrl.startsWith("/") ? "" : "/"}${pathOrUrl}`;
+}
+
 export class ApiClientError extends Error {
   public readonly status: number;
   public readonly code: string;
@@ -94,6 +102,37 @@ export async function apiRequest<T>(
       errPayload?.message ?? `Request failed with status ${response.status}`,
       response.status,
       errPayload?.code ?? "REQUEST_FAILED",
+      errPayload?.details,
+    );
+  }
+
+  return json.data;
+}
+
+export async function apiUpload<T>(
+  path: string,
+  formData: FormData,
+  accessToken: string | null,
+): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (accessToken) {
+    headers["Authorization"] = `Bearer ${accessToken}`;
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    headers,
+    credentials: "include",
+    body: formData,
+  });
+
+  const json = (await response.json()) as ApiSuccessResponse<T> | ApiErrorResponse;
+  if (!response.ok || !json.success) {
+    const errPayload = !json.success ? json.error : undefined;
+    throw new ApiClientError(
+      errPayload?.message ?? `Upload failed with status ${response.status}`,
+      response.status,
+      errPayload?.code ?? "UPLOAD_FAILED",
       errPayload?.details,
     );
   }

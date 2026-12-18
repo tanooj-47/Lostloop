@@ -4,7 +4,7 @@
 
 LostLoop is an AI-powered lost-and-found platform designed to help people report lost and found items and identify potential matches using semantic vector search and geospatial filtering.
 
-> **Current Status:** Phase 2 — Authentication and User Management
+> **Current Status:** Phase 3 — Lost & Found Reporting System
 
 ## Repository Structure
 
@@ -151,11 +151,12 @@ Run Python AI service tests (inside `services/ai` with `.venv` active):
 pytest
 ```
 
-## Phase 2 Scope & Documentation
+## Phase 3 Scope & Documentation
 
 - Authentication & User Management API specification: [docs/api-auth.md](docs/api-auth.md)
-- Phase 1 Architecture overview: [docs/architecture.md](docs/architecture.md)
-- Lost/found item reporting, image uploads, AI embeddings, and vector matching are deferred to Phase 3+.
+- Lost & Found Reporting API & Image Storage specification: [docs/api-reports.md](docs/api-reports.md)
+- Architecture overview: [docs/architecture.md](docs/architecture.md)
+- AI vector matching, ownership claims, and notifications are deferred to Phase 4+.
 
 ## Troubleshooting
 

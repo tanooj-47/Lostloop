@@ -2,11 +2,15 @@ import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { ProtectedRoute } from "./components/auth/ProtectedRoute.js";
 import { AppShell } from "./components/layout/AppShell.js";
 import { AuthProvider } from "./context/AuthContext.js";
+import { CreateReportPage } from "./pages/CreateReportPage.js";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.js";
 import { LoginPage } from "./pages/LoginPage.js";
+import { MyReportsPage } from "./pages/MyReportsPage.js";
 import { OverviewPage } from "./pages/OverviewPage.js";
 import { ProfilePage } from "./pages/ProfilePage.js";
 import { RegisterPage } from "./pages/RegisterPage.js";
+import { ReportDetailPage } from "./pages/ReportDetailPage.js";
+import { ReportsExplorerPage } from "./pages/ReportsExplorerPage.js";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage.js";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage.js";
 
@@ -15,6 +19,24 @@ export function AppRoutes() {
     <AppShell>
       <Routes>
         <Route path="/" element={<OverviewPage />} />
+        <Route path="/reports" element={<ReportsExplorerPage />} />
+        <Route
+          path="/reports/new"
+          element={
+            <ProtectedRoute>
+              <CreateReportPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/reports/mine"
+          element={
+            <ProtectedRoute>
+              <MyReportsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route path="/reports/:id" element={<ReportDetailPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/verify-email" element={<VerifyEmailPage />} />

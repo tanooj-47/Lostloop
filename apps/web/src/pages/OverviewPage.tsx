@@ -4,7 +4,6 @@ import type { ApiSuccessResponse, HealthReport } from "@lostloop/shared";
 import { Badge, type BadgeTone } from "../components/ui/Badge.js";
 import { Button } from "../components/ui/Button.js";
 import { Card, CardDescription, CardHeader, CardTitle } from "../components/ui/Card.js";
-import { Input } from "../components/ui/Input.js";
 import { useAuth } from "../context/AuthContext.js";
 import { API_BASE_URL } from "../lib/api-client.js";
 
@@ -147,26 +146,23 @@ export function OverviewPage() {
         <Card className="ll-col-5">
           <CardHeader>
             <div>
-              <CardTitle>Item Workflows (Phase 3+)</CardTitle>
+              <CardTitle>Lost &amp; Found Reporting</CardTitle>
               <CardDescription>
-                Lost &amp; found reporting and AI vector matching launch in upcoming phases.
+                Browse community reports or submit a lost or found item with photographs.
               </CardDescription>
             </div>
-            <Badge tone="neutral">Planned</Badge>
+            <Badge tone="ok">Active</Badge>
           </CardHeader>
-          <Input
-            label="Quick Lookup (Available in Phase 3+)"
-            placeholder="Search lost or found reports..."
-            hint="Account registration and verification are active now."
-            disabled
-          />
+          <p className="ll-card-description">
+            AI vector matching and ownership claim workflows will be added in Phase 4+.
+          </p>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-            <Button variant="primary" size="sm" disabled>
-              Report Lost Item
-            </Button>
-            <Button variant="secondary" size="sm" disabled>
-              Report Found Item
-            </Button>
+            <Link to="/reports" className="ll-btn ll-btn--secondary ll-btn--sm">
+              Browse Reports
+            </Link>
+            <Link to="/reports/new" className="ll-btn ll-btn--primary ll-btn--sm">
+              Submit Report
+            </Link>
           </div>
         </Card>
       </div>

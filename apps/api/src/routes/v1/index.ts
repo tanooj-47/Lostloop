@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { createAuthRouter } from "./auth.routes.js";
 import { healthRouter } from "./health.routes.js";
+import { createReportsRouter } from "./reports.routes.js";
 import { usersRouter } from "./users.routes.js";
 
 export function createV1Router(options?: { authRateLimitMax?: number }) {
@@ -9,6 +10,7 @@ export function createV1Router(options?: { authRateLimitMax?: number }) {
   router.use("/health", healthRouter);
   router.use("/auth", createAuthRouter({ rateLimitMax: options?.authRateLimitMax }));
   router.use("/users", usersRouter);
+  router.use("/reports", createReportsRouter({ rateLimitMax: options?.authRateLimitMax }));
 
   return router;
 }

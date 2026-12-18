@@ -25,6 +25,10 @@ logs/
 npm-debug.log*
 pnpm-debug.log*
 
+# Uploaded report images (local dev storage)
+uploads/
+apps/api/uploads/
+
 # Coverage
 coverage/
 

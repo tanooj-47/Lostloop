@@ -70,3 +70,68 @@ export interface AuthSessionData {
 export interface MessageResponse {
   message: string;
 }
+
+export type ReportType = "LOST" | "FOUND";
+export type ReportStatus = "OPEN" | "CLOSED";
+export type ReportCategory =
+  | "ELECTRONICS"
+  | "DOCUMENTS"
+  | "KEYS"
+  | "WALLET_BAG"
+  | "CLOTHING"
+  | "ACCESSORIES"
+  | "BOOKS"
+  | "OTHER";
+
+export const REPORT_CATEGORIES: ReadonlyArray<{ value: ReportCategory; label: string }> = [
+  { value: "ELECTRONICS", label: "Electronics" },
+  { value: "DOCUMENTS", label: "Documents & IDs" },
+  { value: "KEYS", label: "Keys & Access Cards" },
+  { value: "WALLET_BAG", label: "Wallets & Bags" },
+  { value: "CLOTHING", label: "Clothing" },
+  { value: "ACCESSORIES", label: "Accessories" },
+  { value: "BOOKS", label: "Books & Notes" },
+  { value: "OTHER", label: "Other" },
+];
+
+export interface ReportImageInfo {
+  id: string;
+  reportId: string;
+  mimeType: string;
+  fileSize: number;
+  displayOrder: number;
+  url: string;
+  createdAt: string;
+}
+
+export interface PublicItemReport {
+  id: string;
+  reportType: ReportType;
+  title: string;
+  description: string;
+  category: ReportCategory;
+  itemBrand: string | null;
+  itemColor: string | null;
+  locationDescription: string;
+  incidentDate: string;
+  status: ReportStatus;
+  images: ReportImageInfo[];
+  isOwner?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OwnerItemReport extends PublicItemReport {
+  itemIdentifiers: string | null;
+  isOwner: true;
+}
+
+export interface PaginatedReports {
+  items: PublicItemReport[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}

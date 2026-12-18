@@ -55,8 +55,37 @@ export function Navbar() {
             Overview
           </NavLink>
 
+          <NavLink
+            to="/reports"
+            end
+            onClick={closeMenu}
+            className={({ isActive }) =>
+              `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+            }
+          >
+            Reports
+          </NavLink>
+
           {isAuthenticated && user ? (
             <>
+              <NavLink
+                to="/reports/new"
+                onClick={closeMenu}
+                className={({ isActive }) =>
+                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+                }
+              >
+                Submit Report
+              </NavLink>
+              <NavLink
+                to="/reports/mine"
+                onClick={closeMenu}
+                className={({ isActive }) =>
+                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+                }
+              >
+                My Reports
+              </NavLink>
               <NavLink
                 to="/profile"
                 onClick={closeMenu}

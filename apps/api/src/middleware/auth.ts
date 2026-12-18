@@ -61,6 +61,36 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   }
 }
 
+export async function optionalAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  const header = req.header("authorization");
+  if (!header || !header.startsWith("Bearer ")) {
+    next();
+    return;
+  }
+
+  const token = header.slice("Bearer ".length).trim();
+  if (!token) {
+    next();
+    return;
+  }
+
+  try {
+    const payload = verifyAccessToken(token);
+    const pool = getPool();
+    const result = await pool.query<{ id: string; role: UserRole; is_active: boolean }>(
+      "SELECT id, role, is_active FROM users WHERE id = $1",
+      [payload.sub],
+    );
+    const user = result.rows[0];
+    if (user && user.is_active) {
+      req.auth = { userId: user.id, role: user.role };
+    }
+  } catch {
+    // Public route: ignore invalid optional token
+  }
+  next();
+}
+
 export function requireRole(...allowedRoles: UserRole[]) {
   return (req: Request, _res: Response, next: NextFunction): void => {
     if (!req.auth) {
