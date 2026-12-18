@@ -152,7 +152,10 @@ export async function recordNotificationEvent(
         subject: input.emailSubject,
         title: input.title,
         message: input.message,
-        actionPath: input.actionPath.startsWith("/") ? input.actionPath : "/",
+        actionPath:
+          input.actionPath.startsWith("/") && !input.actionPath.startsWith("//")
+            ? input.actionPath
+            : "/",
         actionLabel: input.actionLabel,
       }),
     ],

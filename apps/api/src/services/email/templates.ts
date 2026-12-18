@@ -85,7 +85,10 @@ export function buildNotificationEmail(params: {
   actionLabel: string;
 }): EmailMessage {
   const env = getEnv();
-  const safePath = params.actionPath.startsWith("/") ? params.actionPath : "/";
+  const safePath =
+    params.actionPath.startsWith("/") && !params.actionPath.startsWith("//")
+      ? params.actionPath
+      : "/";
   const actionUrl = `${env.APP_BASE_URL}${safePath}`;
 
   return {

@@ -398,4 +398,143 @@ describe("Phase 6 Notifications & Outbox Integration (PostgreSQL)", () => {
     expect(readAllRes.status).toBe(200);
     expect(readAllRes.body.data.updatedCount).toBeGreaterThanOrEqual(4);
   });
+
+  it("handles rollbacks, concurrent outbox workers, permanent failures, self-matches, and 5-notification run cap", async () => {
+    const owner = await createVerifiedUser(app, "notif-test-cap-owner@example.com", "Cap Owner");
+    const finder = await createVerifiedUser(app, "notif-test-cap-finder@example.com", "Cap Finder");
+
+    // 1. Self-match: same user creates LOST & FOUND -> 0 match notifications
+    const selfFound = await request(app)
+      .post("/api/v1/reports")
+      .set("Authorization", `Bearer ${owner.accessToken}`)
+      .set("Cookie", owner.cookies)
+      .set("x-csrf-token", owner.csrfToken)
+      .send({
+        reportType: "FOUND",
+        title: "Black leather wallet self",
+        description: "Found black leather wallet",
+        category: "WALLET_BAG",
+        locationDescription: "Library",
+        incidentDate: "2026-12-10",
+      });
+    const selfLost = await request(app)
+      .post("/api/v1/reports")
+      .set("Authorization", `Bearer ${owner.accessToken}`)
+      .set("Cookie", owner.cookies)
+      .set("x-csrf-token", owner.csrfToken)
+      .send({
+        reportType: "LOST",
+        title: "Black leather wallet self lost",
+        description: "Lost black leather wallet",
+        category: "WALLET_BAG",
+        locationDescription: "Library",
+        incidentDate: "2026-12-10",
+      });
+    await processReportMatching(selfFound.body.data.id as string);
+    await processReportMatching(selfLost.body.data.id as string);
+
+    const selfNotifs = await request(app)
+      .get("/api/v1/notifications")
+      .set("Authorization", `Bearer ${owner.accessToken}`);
+    expect(selfNotifs.body.data.items).toHaveLength(0);
+
+    // 2. 5-notification cap: Finder creates 6 matching FOUND wallets, Owner creates 1 LOST wallet
+    const foundIds: string[] = [];
+    for (let i = 1; i <= 6; i++) {
+      const fRes = await request(app)
+        .post("/api/v1/reports")
+        .set("Authorization", `Bearer ${finder.accessToken}`)
+        .set("Cookie", finder.cookies)
+        .set("x-csrf-token", finder.csrfToken)
+        .send({
+          reportType: "FOUND",
+          title: `Black leather wallet #${i}`,
+          description: "Found black leather wallet near library",
+          category: "WALLET_BAG",
+          locationDescription: "Library",
+          incidentDate: "2026-12-10",
+        });
+      foundIds.push(fRes.body.data.id as string);
+      await processReportMatching(fRes.body.data.id as string);
+    }
+
+    const capLost = await request(app)
+      .post("/api/v1/reports")
+      .set("Authorization", `Bearer ${owner.accessToken}`)
+      .set("Cookie", owner.cookies)
+      .set("x-csrf-token", owner.csrfToken)
+      .send({
+        reportType: "LOST",
+        title: "Black leather wallet cap test",
+        description: "Lost black leather wallet near library",
+        category: "WALLET_BAG",
+        locationDescription: "Library",
+        incidentDate: "2026-12-10",
+      });
+    const capLostId = capLost.body.data.id as string;
+    await processReportMatching(capLostId);
+
+    const ownerMatchNotifs = await getPool().query<{ id: string }>(
+      "SELECT id FROM notifications WHERE recipient_user_id = $1 AND type = 'NEW_POTENTIAL_MATCH' AND related_report_id = $2",
+      [owner.userId, capLostId],
+    );
+    expect(ownerMatchNotifs.rows.length).toBeLessThanOrEqual(5);
+    expect(ownerMatchNotifs.rows.length).toBe(5);
+
+    // 3. Concurrent outbox processing: FOR UPDATE SKIP LOCKED ensures only 1 email is sent
+    const pending = await listPendingOutboxIds(10);
+    expect(pending.length).toBeGreaterThanOrEqual(2);
+    emailProvider.clear();
+    const concurrentResults = await Promise.all([
+      processOutboxEvent(pending[0]!),
+      processOutboxEvent(pending[0]!),
+    ]);
+    expect(concurrentResults).toContain("DISPATCHED");
+    expect(emailProvider.sent).toHaveLength(1);
+
+    // 4. Permanent failure observability after maxAttempts
+    setEmailProvider({
+      async sendEmail() {
+        throw new Error("Permanent SMTP 550 error");
+      },
+    });
+    const permId = pending[1]!;
+    await expect(processOutboxEvent(permId, { maxAttempts: 2 })).rejects.toThrow("Permanent SMTP 550 error");
+    await expect(processOutboxEvent(permId, { maxAttempts: 2 })).rejects.toThrow("Permanent SMTP 550 error");
+
+    const failedRow = await getPool().query<{ status: string; attempts: number; last_error: string }>(
+      "SELECT status, attempts, last_error FROM notification_outbox WHERE id = $1",
+      [permId],
+    );
+    expect(failedRow.rows[0]?.status).toBe("FAILED");
+    expect(failedRow.rows[0]?.attempts).toBe(2);
+    expect(failedRow.rows[0]?.last_error).toContain("Permanent SMTP 550 error");
+
+    // 5. Failed/rolled-back claim submission creates 0 notifications
+    const beforeClaimCount = (
+      await getPool().query<{ c: string }>(
+        "SELECT count(*)::text AS c FROM notifications WHERE recipient_user_id = $1",
+        [finder.userId],
+      )
+    ).rows[0]!.c;
+    const badClaimRes = await request(app)
+      .post("/api/v1/claims")
+      .set("Authorization", `Bearer ${owner.accessToken}`)
+      .set("Cookie", owner.cookies)
+      .set("x-csrf-token", owner.csrfToken)
+      .send({
+        reportId: foundIds[0],
+        linkedLostReportId: foundIds[1], // invalid: FOUND report cannot be linkedLostReportId
+        description: "Test invalid claim",
+        identifyingDetails: "Details",
+      });
+    expect(badClaimRes.status).toBe(400);
+    const afterClaimCount = (
+      await getPool().query<{ c: string }>(
+        "SELECT count(*)::text AS c FROM notifications WHERE recipient_user_id = $1",
+        [finder.userId],
+      )
+    ).rows[0]!.c;
+    expect(afterClaimCount).toBe(beforeClaimCount);
+  });
 });
