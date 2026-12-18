@@ -22,6 +22,7 @@ interface NotificationRow {
   related_report_id: string | null;
   related_claim_id: string | null;
   related_match_id: string | null;
+  related_handover_id: string | null;
   read_at: Date | null;
   created_at: Date;
 }
@@ -61,6 +62,7 @@ export interface RecordNotificationInput {
   relatedReportId?: string | null;
   relatedClaimId?: string | null;
   relatedMatchId?: string | null;
+  relatedHandoverId?: string | null;
   emailSubject: string;
   actionPath: string;
   actionLabel: string;
@@ -75,6 +77,7 @@ function mapNotificationRow(row: NotificationRow): NotificationItem {
     relatedReportId: row.related_report_id,
     relatedClaimId: row.related_claim_id,
     relatedMatchId: row.related_match_id,
+    relatedHandoverId: row.related_handover_id,
     readAt: row.read_at ? row.read_at.toISOString() : null,
     createdAt: row.created_at.toISOString(),
   };
@@ -116,9 +119,9 @@ export async function recordNotificationEvent(
     const notifRes = await db.query<{ id: string }>(
       `INSERT INTO notifications (
          recipient_user_id, type, title, message,
-         related_report_id, related_claim_id, related_match_id, dedupe_key
+         related_report_id, related_claim_id, related_match_id, related_handover_id, dedupe_key
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        ON CONFLICT (recipient_user_id, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
        RETURNING id`,
       [
@@ -129,6 +132,7 @@ export async function recordNotificationEvent(
         input.relatedReportId ?? null,
         input.relatedClaimId ?? null,
         input.relatedMatchId ?? null,
+        input.relatedHandoverId ?? null,
         input.dedupeKey,
       ],
     );
@@ -190,7 +194,7 @@ export async function listUserNotifications(
     ),
     pool.query<NotificationRow>(
       `SELECT id, recipient_user_id, type, title, message,
-              related_report_id, related_claim_id, related_match_id,
+              related_report_id, related_claim_id, related_match_id, related_handover_id,
               read_at, created_at
        FROM notifications
        WHERE recipient_user_id = $1 ${unreadFilter}
@@ -233,7 +237,7 @@ export async function markNotificationRead(
   const pool = getPool();
   const existing = await pool.query<NotificationRow>(
     `SELECT id, recipient_user_id, type, title, message,
-            related_report_id, related_claim_id, related_match_id,
+            related_report_id, related_claim_id, related_match_id, related_handover_id,
             read_at, created_at
      FROM notifications
      WHERE id = $1`,
@@ -262,7 +266,7 @@ export async function markNotificationRead(
      SET read_at = NOW()
      WHERE id = $1 AND recipient_user_id = $2
      RETURNING id, recipient_user_id, type, title, message,
-               related_report_id, related_claim_id, related_match_id,
+               related_report_id, related_claim_id, related_match_id, related_handover_id,
                read_at, created_at`,
     [notificationId, userId],
   );

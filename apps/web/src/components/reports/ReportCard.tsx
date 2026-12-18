@@ -32,7 +32,13 @@ export function ReportCard({ report }: { report: PublicItemReport }) {
           >
             {report.reportType}
           </span>
-          <Badge tone={report.status === "OPEN" ? "ok" : "neutral"}>{report.status}</Badge>
+          <Badge
+            tone={
+              report.status === "OPEN" ? "ok" : report.status === "PENDING_RETURN" ? "warn" : "neutral"
+            }
+          >
+            {report.status === "PENDING_RETURN" ? "Awaiting Handover" : report.status}
+          </Badge>
         </div>
 
         <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>

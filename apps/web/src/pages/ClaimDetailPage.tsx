@@ -207,6 +207,23 @@ export function ClaimDetailPage() {
               <span>{claim.reviewerNotes}</span>
             </li>
           ) : null}
+          {claim.status === "APPROVED" ? (
+            <li className="ll-kv-row">
+              <span>Handover &amp; Return</span>
+              <span style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                <Badge tone={claim.handoverStatus === "RESOLVED" ? "ok" : "warn"}>
+                  {claim.handoverStatus === "RESOLVED"
+                    ? "Returned & Confirmed"
+                    : "Claim Approved — Awaiting Physical Handover"}
+                </Badge>
+                {claim.handoverId ? (
+                  <Link to={`/handovers/${claim.handoverId}`} className="ll-btn ll-btn--primary ll-btn--sm">
+                    Manage Handover
+                  </Link>
+                ) : null}
+              </span>
+            </li>
+          ) : null}
         </ul>
       </Card>
 

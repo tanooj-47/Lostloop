@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const reportTypeSchema = z.enum(["LOST", "FOUND"]);
-export const reportStatusSchema = z.enum(["OPEN", "CLOSED"]);
+export const reportStatusSchema = z.enum(["OPEN", "PENDING_RETURN", "CLOSED"]);
 export const reportCategorySchema = z.enum([
   "ELECTRONICS",
   "DOCUMENTS",

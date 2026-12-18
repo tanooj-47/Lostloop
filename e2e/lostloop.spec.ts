@@ -292,13 +292,32 @@ test.describe("LostLoop Full Browser QA E2E", () => {
       await finderPage.getByRole("button", { name: "Approve Claim" }).click();
       await finderPage.getByRole("button", { name: "Confirm APPROVED" }).click();
       await expect(finderPage.getByText("APPROVED", { exact: true })).toBeVisible();
+      await expect(finderPage.getByText("Claim Approved — Awaiting Physical Handover")).toBeVisible();
 
-      // Verify FOUND report is CLOSED and competing claim is REJECTED
+      // Verify FOUND report is Awaiting Handover (PENDING_RETURN), not CLOSED yet
       await finderPage.goto(foundReportUrl);
-      await expect(finderPage.getByText("CLOSED", { exact: true })).toBeVisible();
+      await expect(finderPage.getByText("Awaiting Handover", { exact: true })).toBeVisible();
 
       await competitorPage.goto("/claims/mine");
       await expect(competitorPage.getByText("REJECTED", { exact: true })).toBeVisible();
+
+      // Phase 7: Two-party handover confirmation completes return and closes FOUND report
+      await finderPage.goto(claimantClaimUrl);
+      await finderPage.getByRole("link", { name: "Manage Handover" }).click();
+      await expect(finderPage).toHaveURL(/\/handovers\/[0-9a-f-]+$/);
+      await finderPage.getByRole("button", { name: "Confirm Item Handed Over" }).click();
+      await finderPage.getByRole("button", { name: "Yes, Confirm" }).click();
+      await expect(finderPage.getByText("CONFIRMED", { exact: true })).toBeVisible();
+
+      await claimantPage.goto("/handovers");
+      await expect(claimantPage.getByText("Item Handover Center")).toBeVisible();
+      await claimantPage.getByRole("link", { name: "Confirm Handover" }).first().click();
+      await claimantPage.getByRole("button", { name: "Confirm Item Received" }).click();
+      await claimantPage.getByRole("button", { name: "Yes, Confirm" }).click();
+      await expect(claimantPage.getByText("RESOLVED", { exact: true })).toBeVisible();
+
+      await finderPage.goto(foundReportUrl);
+      await expect(finderPage.getByText("CLOSED", { exact: true })).toBeVisible();
 
       // Verify Claimant's My Reports can delete their own LOST report
       await claimantPage.goto("/reports/mine");

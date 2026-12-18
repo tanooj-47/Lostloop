@@ -4,6 +4,7 @@ import type {
   ClaimEvidencePayload,
   ClaimStatus,
   ClaimSummary,
+  HandoverStatus,
   ReportStatus,
   UserRole,
 } from "@lostloop/shared";
@@ -11,6 +12,7 @@ import { getEnv } from "../config/env.js";
 import { getPool } from "../db/pool.js";
 import { AppError } from "../errors/app-error.js";
 import { detectValidatedImageType } from "../utils/image-validation.js";
+import { createHandoverForApprovedClaim } from "./handover.service.js";
 import { markMatchClaimSubmitted, resolveMatchesForReport } from "./matching/matching.service.js";
 import { recordNotificationEvent } from "./notifications/notification.service.js";
 import {
@@ -38,6 +40,8 @@ interface ClaimJoinedRow {
   submitted_at: Date;
   reviewed_at: Date | null;
   updated_at: Date;
+  handover_id?: string | null;
+  handover_status?: HandoverStatus | null;
 }
 
 interface ClaimAttachmentRow {
@@ -68,11 +72,14 @@ const CLAIM_SELECT_SQL = `
     c.reviewer_notes,
     c.submitted_at,
     c.reviewed_at,
-    c.updated_at
+    c.updated_at,
+    h.id AS handover_id,
+    h.status AS handover_status
   FROM claims c
   INNER JOIN item_reports fr ON fr.id = c.report_id
   INNER JOIN users cu ON cu.id = c.claimant_user_id
   LEFT JOIN item_reports lr ON lr.id = c.linked_lost_report_id AND lr.deleted_at IS NULL
+  LEFT JOIN item_handovers h ON h.claim_id = c.id AND h.status <> 'CANCELLED'
 `;
 
 function mapClaimSummary(row: ClaimJoinedRow): ClaimSummary {
@@ -90,6 +97,8 @@ function mapClaimSummary(row: ClaimJoinedRow): ClaimSummary {
     submittedAt: row.submitted_at.toISOString(),
     reviewedAt: row.reviewed_at ? row.reviewed_at.toISOString() : null,
     updatedAt: row.updated_at.toISOString(),
+    handoverId: row.handover_id ?? null,
+    handoverStatus: row.handover_status ?? null,
   };
 }
 
@@ -587,6 +596,33 @@ export async function decideClaim(
   try {
     await client.query("BEGIN");
 
+    const claimLookup = await client.query<{ report_id: string }>(
+      "SELECT report_id FROM claims WHERE id = $1",
+      [claimId],
+    );
+    const lookupRow = claimLookup.rows[0];
+    if (!lookupRow) {
+      throw new AppError("Claim not found", { statusCode: 404, code: "CLAIM_NOT_FOUND" });
+    }
+
+    // Lock parent report first to prevent deadlocks under concurrent claim decisions
+    const reportRes = await client.query<{
+      id: string;
+      user_id: string;
+      title: string;
+      status: ReportStatus;
+    }>(
+      "SELECT id, user_id, title, status FROM item_reports WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+      [lookupRow.report_id],
+    );
+    const report = reportRes.rows[0];
+    if (!report) {
+      throw new AppError("Associated FOUND report not found", {
+        statusCode: 404,
+        code: "REPORT_NOT_FOUND",
+      });
+    }
+
     const claimRes = await client.query<{
       id: string;
       report_id: string;
@@ -598,23 +634,6 @@ export async function decideClaim(
     const claim = claimRes.rows[0];
     if (!claim) {
       throw new AppError("Claim not found", { statusCode: 404, code: "CLAIM_NOT_FOUND" });
-    }
-
-    const reportRes = await client.query<{
-      id: string;
-      user_id: string;
-      title: string;
-      status: ReportStatus;
-    }>(
-      "SELECT id, user_id, title, status FROM item_reports WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
-      [claim.report_id],
-    );
-    const report = reportRes.rows[0];
-    if (!report) {
-      throw new AppError("Associated FOUND report not found", {
-        statusCode: 404,
-        code: "REPORT_NOT_FOUND",
-      });
     }
 
     const isStaff = actor.role === "ADMIN" || actor.role === "MODERATOR";
@@ -677,7 +696,18 @@ export async function decideClaim(
     outboxIds.push(decisionNotif.outboxId);
 
     if (input.decision === "APPROVED") {
-      await client.query("UPDATE item_reports SET status = 'CLOSED' WHERE id = $1", [report.id]);
+      await client.query("UPDATE item_reports SET status = 'PENDING_RETURN' WHERE id = $1", [
+        report.id,
+      ]);
+
+      const handoverResult = await createHandoverForApprovedClaim(client, {
+        claimId,
+        reportId: report.id,
+        reportTitle: report.title,
+        finderUserId: report.user_id,
+        claimantUserId: claim.claimant_user_id,
+      });
+      outboxIds.push(...handoverResult.outboxIds);
 
       const rejectedOthers = await client.query<{ id: string; claimant_user_id: string }>(
         `UPDATE claims

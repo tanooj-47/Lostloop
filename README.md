@@ -4,7 +4,7 @@
 
 LostLoop is an AI-powered lost-and-found platform designed to help people report lost and found items and identify potential matches using semantic vector search and geospatial filtering.
 
-> **Current Status:** Phase 6 — Notifications & Communication System
+> **Current Status:** Phase 7 — Item Return & Handover Workflow
 
 ## Repository Structure
 
@@ -23,7 +23,8 @@ lostloop/
 ├── docs/
 │   ├── architecture.md      # System architecture notes
 │   ├── api-matching.md      # Phase 5 AI matching engine & scoring docs
-│   └── api-notifications.md # Phase 6 notifications, outbox & preferences docs
+│   ├── api-notifications.md # Phase 6 notifications, outbox & preferences docs
+│   └── api-handovers.md     # Phase 7 two-party handover & dispute workflow docs
 ├── docker-compose.yml       # Local PostgreSQL (pgvector + PostGIS) and Redis
 ├── package.json             # Root workspace scripts & tooling
 ├── pnpm-workspace.yaml      # pnpm workspace configuration

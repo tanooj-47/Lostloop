@@ -114,6 +114,15 @@ export function Navbar() {
               >
                 Matches
               </NavLink>
+              <NavLink
+                to="/handovers"
+                onClick={closeMenu}
+                className={({ isActive }) =>
+                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+                }
+              >
+                Handovers
+              </NavLink>
               <NotificationBell onNavigate={closeMenu} />
               <NavLink
                 to="/profile"

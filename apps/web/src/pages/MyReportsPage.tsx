@@ -138,8 +138,16 @@ export function MyReportsPage() {
                     >
                       {report.reportType}
                     </span>
-                    <Badge tone={report.status === "OPEN" ? "ok" : "neutral"}>
-                      {report.status}
+                    <Badge
+                      tone={
+                        report.status === "OPEN"
+                          ? "ok"
+                          : report.status === "PENDING_RETURN"
+                            ? "warn"
+                            : "neutral"
+                      }
+                    >
+                      {report.status === "PENDING_RETURN" ? "Awaiting Handover" : report.status}
                     </Badge>
                   </div>
                   <CardTitle>
@@ -157,14 +165,16 @@ export function MyReportsPage() {
                   <Link to={`/reports/${report.id}`} className="ll-btn ll-btn--secondary ll-btn--sm">
                     View / Edit
                   </Link>
-                  <Button
-                    variant="navy"
-                    size="sm"
-                    disabled={busyId === report.id}
-                    onClick={() => void handleToggleStatus(report)}
-                  >
-                    {report.status === "OPEN" ? "Close" : "Reopen"}
-                  </Button>
+                  {report.status !== "PENDING_RETURN" ? (
+                    <Button
+                      variant="navy"
+                      size="sm"
+                      disabled={busyId === report.id}
+                      onClick={() => void handleToggleStatus(report)}
+                    >
+                      {report.status === "OPEN" ? "Close" : "Reopen"}
+                    </Button>
+                  ) : null}
                   {confirmDeleteId === report.id ? (
                     <Button
                       variant="primary"

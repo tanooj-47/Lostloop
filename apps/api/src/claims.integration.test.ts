@@ -345,9 +345,9 @@ describe("Phase 4 Claims & Ownership Verification Integration (PostgreSQL + Evid
     const decisionStatuses = [decA.status, decB.status].sort((a, b) => a - b);
     expect(decisionStatuses).toEqual([200, 400]);
 
-    // FOUND report is now CLOSED and competing claim is REJECTED
+    // FOUND report is now PENDING_RETURN (awaiting handover) and competing claim is REJECTED
     const afterApproveReport = await request(app).get(`/api/v1/reports/${foundId}`);
-    expect(afterApproveReport.body.data.status).toBe("CLOSED");
+    expect(afterApproveReport.body.data.status).toBe("PENDING_RETURN");
 
     const ownerClaimsList = await request(app)
       .get(`/api/v1/reports/${foundId}/claims`)

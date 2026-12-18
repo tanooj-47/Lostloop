@@ -31,12 +31,25 @@ function notificationIcon(type: NotificationType): string {
       return "↩️";
     case "MATCH_RESOLVED":
       return "🔗";
+    case "HANDOVER_REQUIRED":
+      return "🤝";
+    case "HANDOVER_CONFIRMED":
+      return "✔️";
+    case "HANDOVER_COMPLETED":
+      return "🎉";
+    case "HANDOVER_DISPUTED":
+      return "🚨";
+    case "HANDOVER_RESOLVED":
+      return "⚖️";
+    case "HANDOVER_CANCELLED":
+      return "🚫";
     default:
       return "🔔";
   }
 }
 
 function resolveNotificationPath(item: NotificationItem): string | null {
+  if (item.relatedHandoverId) return `/handovers/${item.relatedHandoverId}`;
   if (item.relatedMatchId) return `/matches/${item.relatedMatchId}`;
   if (item.relatedClaimId) return `/claims/${item.relatedClaimId}`;
   if (item.relatedReportId) return `/reports/${item.relatedReportId}`;

@@ -72,7 +72,7 @@ export interface MessageResponse {
 }
 
 export type ReportType = "LOST" | "FOUND";
-export type ReportStatus = "OPEN" | "CLOSED";
+export type ReportStatus = "OPEN" | "PENDING_RETURN" | "CLOSED";
 export type ReportCategory =
   | "ELECTRONICS"
   | "DOCUMENTS"
@@ -161,6 +161,8 @@ export interface ClaimSummary {
   submittedAt: string;
   reviewedAt: string | null;
   updatedAt: string;
+  handoverId?: string | null;
+  handoverStatus?: HandoverStatus | null;
 }
 
 export interface ClaimDetail extends ClaimSummary {
@@ -226,7 +228,13 @@ export type NotificationType =
   | "CLAIM_APPROVED"
   | "CLAIM_REJECTED"
   | "CLAIM_WITHDRAWN"
-  | "MATCH_RESOLVED";
+  | "MATCH_RESOLVED"
+  | "HANDOVER_REQUIRED"
+  | "HANDOVER_CONFIRMED"
+  | "HANDOVER_COMPLETED"
+  | "HANDOVER_DISPUTED"
+  | "HANDOVER_RESOLVED"
+  | "HANDOVER_CANCELLED";
 
 export interface NotificationItem {
   id: string;
@@ -236,6 +244,7 @@ export interface NotificationItem {
   relatedReportId: string | null;
   relatedClaimId: string | null;
   relatedMatchId: string | null;
+  relatedHandoverId?: string | null;
   readAt: string | null;
   createdAt: string;
 }
@@ -256,5 +265,45 @@ export interface NotificationPreferences {
   emailEnabled: boolean;
   matchEmailEnabled: boolean;
   claimEmailEnabled: boolean;
+  updatedAt: string;
+}
+
+export type HandoverStatus =
+  | "PENDING_HANDOVER"
+  | "CONFIRMED"
+  | "DISPUTED"
+  | "CANCELLED"
+  | "RESOLVED";
+
+export type HandoverResolutionOutcome = "COMPLETED" | "CANCELLED";
+
+export interface HandoverItem {
+  id: string;
+  claimId: string;
+  reportId: string;
+  reportTitle: string;
+  reportCategory: ReportCategory;
+  reportStatus: ReportStatus;
+  reportLocationDescription: string;
+  reportIncidentDate: string;
+  reportImageUrl: string | null;
+  finderUserId: string;
+  finderName: string;
+  claimantUserId: string;
+  claimantName: string;
+  viewerRole: "FINDER" | "CLAIMANT" | "MODERATOR";
+  status: HandoverStatus;
+  finderConfirmedAt: string | null;
+  claimantConfirmedAt: string | null;
+  proposedHandoverAt: string | null;
+  handoverNotes: string | null;
+  disputeReason: string | null;
+  disputedByUserId: string | null;
+  disputedAt: string | null;
+  resolvedByUserId: string | null;
+  resolutionOutcome: HandoverResolutionOutcome | null;
+  resolutionNotes?: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
   updatedAt: string;
 }

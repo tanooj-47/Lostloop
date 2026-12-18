@@ -275,7 +275,17 @@ export function ReportDetailPage() {
               >
                 {report.reportType}
               </span>
-              <Badge tone={report.status === "OPEN" ? "ok" : "neutral"}>{report.status}</Badge>
+              <Badge
+                tone={
+                  report.status === "OPEN"
+                    ? "ok"
+                    : report.status === "PENDING_RETURN"
+                      ? "warn"
+                      : "neutral"
+                }
+              >
+                {report.status === "PENDING_RETURN" ? "Awaiting Handover" : report.status}
+              </Badge>
               <Badge tone="neutral">{categoryLabel}</Badge>
             </div>
             <CardTitle>{report.title}</CardTitle>
@@ -299,14 +309,16 @@ export function ReportDetailPage() {
               >
                 {editing ? "Cancel Edit" : "Edit Report"}
               </Button>
-              <Button
-                variant="navy"
-                size="sm"
-                onClick={() => void handleToggleStatus()}
-                disabled={actionBusy}
-              >
-                {report.status === "OPEN" ? "Close Report" : "Reopen Report"}
-              </Button>
+              {report.status !== "PENDING_RETURN" ? (
+                <Button
+                  variant="navy"
+                  size="sm"
+                  onClick={() => void handleToggleStatus()}
+                  disabled={actionBusy}
+                >
+                  {report.status === "OPEN" ? "Close Report" : "Reopen Report"}
+                </Button>
+              ) : null}
               {!confirmDelete ? (
                 <Button
                   variant="ghost"

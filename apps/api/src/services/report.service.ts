@@ -356,8 +356,8 @@ export async function updateReport(
   },
 ): Promise<OwnerItemReport> {
   const pool = getPool();
-  const existingRes = await pool.query<{ id: string; user_id: string }>(
-    "SELECT id, user_id FROM item_reports WHERE id = $1 AND deleted_at IS NULL",
+  const existingRes = await pool.query<{ id: string; user_id: string; status: ReportStatus }>(
+    "SELECT id, user_id, status FROM item_reports WHERE id = $1 AND deleted_at IS NULL",
     [reportId],
   );
   const existing = existingRes.rows[0];
@@ -365,6 +365,12 @@ export async function updateReport(
     throw new AppError("Report not found", { statusCode: 404, code: "REPORT_NOT_FOUND" });
   }
   assertReportAccess(existing.user_id, actor);
+  if (existing.status === "PENDING_RETURN") {
+    throw new AppError(
+      "Cannot manually change report status while a handover is in progress",
+      { statusCode: 400, code: "HANDOVER_IN_PROGRESS" },
+    );
+  }
 
   const sets: string[] = [];
   const params: unknown[] = [];
@@ -426,8 +432,8 @@ export async function updateReportStatus(
   status: ReportStatus,
 ): Promise<OwnerItemReport> {
   const pool = getPool();
-  const existingRes = await pool.query<{ id: string; user_id: string }>(
-    "SELECT id, user_id FROM item_reports WHERE id = $1 AND deleted_at IS NULL",
+  const existingRes = await pool.query<{ id: string; user_id: string; status: ReportStatus }>(
+    "SELECT id, user_id, status FROM item_reports WHERE id = $1 AND deleted_at IS NULL",
     [reportId],
   );
   const existing = existingRes.rows[0];
@@ -435,6 +441,12 @@ export async function updateReportStatus(
     throw new AppError("Report not found", { statusCode: 404, code: "REPORT_NOT_FOUND" });
   }
   assertReportAccess(existing.user_id, actor);
+  if (existing.status === "PENDING_RETURN") {
+    throw new AppError(
+      "Cannot manually change report status while a handover is in progress",
+      { statusCode: 400, code: "HANDOVER_IN_PROGRESS" },
+    );
+  }
 
   const res = await pool.query<ReportRow>(
     `UPDATE item_reports
