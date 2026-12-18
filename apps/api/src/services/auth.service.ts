@@ -242,6 +242,10 @@ export async function resendVerificationEmail(rawEmail: string): Promise<void> {
   }
 }
 
+// Precomputed Argon2id dummy hash used to equalize login timing when an email is not registered.
+const DUMMY_PASSWORD_HASH =
+  "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
 export async function loginUser(input: {
   email: string;
   password: string;
@@ -264,6 +268,7 @@ export async function loginUser(input: {
   const userRow = userRes.rows[0];
 
   if (!userRow) {
+    await verifyPassword(DUMMY_PASSWORD_HASH, input.password);
     throw new AppError("Invalid email or password", {
       statusCode: 401,
       code: "INVALID_CREDENTIALS",

@@ -33,4 +33,23 @@ describe("parseEnv", () => {
       }),
     ).toThrow(/API_PORT/i);
   });
+
+  it("rejects the default dev JWT_ACCESS_SECRET in production", () => {
+    expect(() =>
+      parseEnv({
+        NODE_ENV: "production",
+        DATABASE_URL: "postgresql://lostloop:secret@localhost:5432/lostloop",
+      }),
+    ).toThrow(/JWT_ACCESS_SECRET/i);
+  });
+
+  it("rejects COOKIE_SAMESITE=none when COOKIE_SECURE is false", () => {
+    expect(() =>
+      parseEnv({
+        DATABASE_URL: "postgresql://lostloop:secret@localhost:5432/lostloop",
+        COOKIE_SAMESITE: "none",
+        COOKIE_SECURE: "false",
+      }),
+    ).toThrow(/COOKIE_SECURE/i);
+  });
 });

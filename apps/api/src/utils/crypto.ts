@@ -51,6 +51,7 @@ export function signAccessToken(userId: string, role: UserRole): {
   };
 
   const options: SignOptions = {
+    algorithm: "HS256",
     expiresIn: env.JWT_ACCESS_EXPIRES_IN as SignOptions["expiresIn"],
   };
   const token = jwt.sign(payload, env.JWT_ACCESS_SECRET, options);
@@ -63,7 +64,9 @@ export function signAccessToken(userId: string, role: UserRole): {
 
 export function verifyAccessToken(token: string): AccessTokenPayload {
   const env = getEnv();
-  const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET) as Partial<AccessTokenPayload>;
+  const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET, {
+    algorithms: ["HS256"],
+  }) as Partial<AccessTokenPayload>;
   if (
     typeof decoded.sub !== "string" ||
     decoded.type !== "access" ||

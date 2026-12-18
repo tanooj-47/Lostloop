@@ -388,4 +388,47 @@ describe("Phase 2 Auth & User Management Integration (PostgreSQL)", () => {
     expect(r3.status).toBe(429);
     expect(r3.body.error.code).toBe("RATE_LIMITED");
   });
+
+  it("rejects unsigned alg=none JWTs and handles concurrent refresh safely", async () => {
+    const header = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
+    const payload = Buffer.from(
+      JSON.stringify({ sub: "00000000-0000-0000-0000-000000000000", role: "ADMIN", type: "access" }),
+    ).toString("base64url");
+    const forgedToken = `${header}.${payload}.`;
+
+    const forgedRes = await request(app)
+      .get("/api/v1/users/me")
+      .set("Authorization", `Bearer ${forgedToken}`);
+    expect(forgedRes.status).toBe(401);
+
+    const email = "concurrent@lostloop-test.local";
+    await request(app).post("/api/v1/auth/register").send({
+      email,
+      password: TEST_PASSWORD,
+      fullName: "Concurrent User",
+    });
+    const verifyToken = extractTokenFromEmail(emailProvider.sent[0]!.text);
+    await request(app).post("/api/v1/auth/verify-email").send({ token: verifyToken });
+
+    const loginRes = await request(app).post("/api/v1/auth/login").send({
+      email,
+      password: TEST_PASSWORD,
+    });
+    const csrf = getCookieValue(loginRes.headers["set-cookie"], "lostloop_csrf_token")!;
+    const refresh = getCookieValue(loginRes.headers["set-cookie"], "lostloop_refresh_token")!;
+
+    const [resA, resB] = await Promise.all([
+      request(app)
+        .post("/api/v1/auth/refresh")
+        .set("Cookie", [`lostloop_refresh_token=${refresh}`, `lostloop_csrf_token=${csrf}`])
+        .set("X-CSRF-Token", csrf),
+      request(app)
+        .post("/api/v1/auth/refresh")
+        .set("Cookie", [`lostloop_refresh_token=${refresh}`, `lostloop_csrf_token=${csrf}`])
+        .set("X-CSRF-Token", csrf),
+    ]);
+
+    const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 401]);
+  });
 });

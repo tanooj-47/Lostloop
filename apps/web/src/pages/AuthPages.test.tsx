@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -208,5 +209,51 @@ describe("Frontend Authentication & Profile Flows", () => {
     await waitFor(() => {
       expect(screen.getByText("Sign in to LostLoop")).toBeInTheDocument();
     });
+  });
+
+  it("deduplicates concurrent refreshSession calls under React StrictMode", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("/auth/refresh")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: { accessToken: "jwt-123", expiresInSeconds: 900, user: mockUser },
+          }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, data: { csrfToken: "csrf-123" } }),
+      });
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <StrictMode>
+        <MemoryRouter initialEntries={["/profile"]}>
+          <AuthProvider>
+            <AppShell>
+              <Routes>
+                <Route
+                  path="/profile"
+                  element={
+                    <ProtectedRoute>
+                      <ProfilePage />
+                    </ProtectedRoute>
+                  }
+                />
+              </Routes>
+            </AppShell>
+          </AuthProvider>
+        </MemoryRouter>
+      </StrictMode>,
+    );
+
+    expect(await screen.findByText("Profile Settings")).toBeInTheDocument();
+    const refreshCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes("/auth/refresh"));
+    expect(refreshCalls).toHaveLength(1);
   });
 });

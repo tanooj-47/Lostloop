@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -33,21 +34,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
+  const refreshInFlightRef = useRef<Promise<boolean> | null>(null);
 
   const refreshSession = useCallback(async (): Promise<boolean> => {
-    try {
-      const session = await apiRequest<AuthSessionData>("/auth/refresh", {
-        method: "POST",
-        withCsrf: true,
-      });
-      setAccessToken(session.accessToken);
-      setUser(session.user);
-      return true;
-    } catch {
-      setAccessToken(null);
-      setUser(null);
-      return false;
+    if (refreshInFlightRef.current) {
+      return refreshInFlightRef.current;
     }
+
+    const promise = (async () => {
+      try {
+        const session = await apiRequest<AuthSessionData>("/auth/refresh", {
+          method: "POST",
+          withCsrf: true,
+        });
+        setAccessToken(session.accessToken);
+        setUser(session.user);
+        return true;
+      } catch {
+        setAccessToken(null);
+        setUser(null);
+        return false;
+      } finally {
+        refreshInFlightRef.current = null;
+      }
+    })();
+
+    refreshInFlightRef.current = promise;
+    return promise;
   }, []);
 
   useEffect(() => {
