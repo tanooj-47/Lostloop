@@ -109,11 +109,13 @@ function renderClaimsApp(initialPath: string, fetchMock: ReturnType<typeof vi.fn
 
 describe("Frontend Claims & Ownership Verification Pages", () => {
   afterEach(() => {
+    document.cookie = "lostloop_has_session=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
   it("validates and submits an ownership claim with optional linked LOST report", async () => {
+    document.cookie = "lostloop_has_session=1; path=/";
     const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
       if (url.includes("/auth/refresh")) {
         return Promise.resolve({
@@ -192,6 +194,7 @@ describe("Frontend Claims & Ownership Verification Pages", () => {
   });
 
   it("renders My Claims and Claims Received with filters, and confirms decision on Claim Detail", async () => {
+    document.cookie = "lostloop_has_session=1; path=/";
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.includes("/auth/refresh")) {
         return Promise.resolve({

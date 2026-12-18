@@ -76,6 +76,7 @@ function renderReportsApp(initialPath: string, fetchMock: ReturnType<typeof vi.f
 
 describe("Frontend Reporting Pages", () => {
   afterEach(() => {
+    document.cookie = "lostloop_has_session=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -121,6 +122,7 @@ describe("Frontend Reporting Pages", () => {
   });
 
   it("validates Create Report form, previews/removes images, and submits report", async () => {
+    document.cookie = "lostloop_has_session=1; path=/";
     Object.defineProperty(URL, "createObjectURL", {
       configurable: true,
       writable: true,
@@ -196,6 +198,7 @@ describe("Frontend Reporting Pages", () => {
   });
 
   it("renders Report Detail with owner actions and My Reports management", async () => {
+    document.cookie = "lostloop_has_session=1; path=/";
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.includes("/auth/refresh")) {
         return Promise.resolve({

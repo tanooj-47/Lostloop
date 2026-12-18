@@ -9,6 +9,7 @@ import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { MyClaimsPage } from "./pages/MyClaimsPage.js";
 import { MyReportsPage } from "./pages/MyReportsPage.js";
+import { NotFoundPage } from "./pages/NotFoundPage.js";
 import { OverviewPage } from "./pages/OverviewPage.js";
 import { ProfilePage } from "./pages/ProfilePage.js";
 import { RegisterPage } from "./pages/RegisterPage.js";
@@ -86,6 +87,7 @@ export function AppRoutes() {
             </ProtectedRoute>
           }
         />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </AppShell>
   );

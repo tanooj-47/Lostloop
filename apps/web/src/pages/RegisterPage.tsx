@@ -6,7 +6,12 @@ import { Input } from "../components/ui/Input.js";
 import { useAuth } from "../context/AuthContext.js";
 import { ApiClientError } from "../lib/api-client.js";
 
-function validateRegistration(input: { fullName: string; email: string; password: string }): string | null {
+function validateRegistration(input: {
+  fullName: string;
+  email: string;
+  password: string;
+  confirmPassword: string;
+}): string | null {
   if (input.fullName.trim().length < 2) {
     return "Full name must be at least 2 characters.";
   }
@@ -19,6 +24,9 @@ function validateRegistration(input: { fullName: string; email: string; password
   if (!/[A-Z]/.test(input.password) || !/[a-z]/.test(input.password) || !/[0-9]/.test(input.password)) {
     return "Password must include uppercase, lowercase, and numeric characters.";
   }
+  if (input.password !== input.confirmPassword) {
+    return "Passwords do not match.";
+  }
   return null;
 }
 
@@ -27,6 +35,7 @@ export function RegisterPage() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -35,7 +44,12 @@ export function RegisterPage() {
     e.preventDefault();
     setError(null);
 
-    const validationError = validateRegistration({ fullName, email, password });
+    const validationError = validateRegistration({
+      fullName,
+      email,
+      password,
+      confirmPassword,
+    });
     if (validationError) {
       setError(validationError);
       return;
@@ -46,6 +60,7 @@ export function RegisterPage() {
       const res = await register({ fullName, email, password });
       setSuccessMessage(res.message);
       setPassword("");
+      setConfirmPassword("");
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Unable to complete registration.");
     } finally {
@@ -108,6 +123,16 @@ export function RegisterPage() {
               hint="Include at least 1 uppercase letter, 1 lowercase letter, and 1 number."
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              autoComplete="new-password"
+              required
+            />
+            <Input
+              label="Confirm Password"
+              type="password"
+              name="confirmPassword"
+              placeholder="Re-enter your password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
               autoComplete="new-password"
               required
             />

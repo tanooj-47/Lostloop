@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   REPORT_CATEGORIES,
   type PaginatedReports,
@@ -16,12 +16,24 @@ import { ApiClientError, apiRequest } from "../lib/api-client.js";
 
 export function ReportsExplorerPage() {
   const { isAuthenticated } = useAuth();
-  const [search, setSearch] = useState("");
-  const [reportType, setReportType] = useState<"" | ReportType>("");
-  const [category, setCategory] = useState<"" | ReportCategory>("");
-  const [status, setStatus] = useState<"" | ReportStatus>("");
-  const [sort, setSort] = useState<"newest" | "oldest">("newest");
-  const [page, setPage] = useState(1);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const [search, setSearch] = useState(() => searchParams.get("q") ?? "");
+  const [reportType, setReportType] = useState<"" | ReportType>(
+    () => (searchParams.get("reportType") as "" | ReportType) ?? "",
+  );
+  const [category, setCategory] = useState<"" | ReportCategory>(
+    () => (searchParams.get("category") as "" | ReportCategory) ?? "",
+  );
+  const [status, setStatus] = useState<"" | ReportStatus>(
+    () => (searchParams.get("status") as "" | ReportStatus) ?? "",
+  );
+  const [dateFrom, setDateFrom] = useState(() => searchParams.get("dateFrom") ?? "");
+  const [dateTo, setDateTo] = useState(() => searchParams.get("dateTo") ?? "");
+  const [sort, setSort] = useState<"newest" | "oldest">(
+    () => (searchParams.get("sort") === "oldest" ? "oldest" : "newest"),
+  );
+  const [page, setPage] = useState(() => Math.max(Number(searchParams.get("page") ?? 1), 1));
 
   const [data, setData] = useState<PaginatedReports | null>(null);
   const [loading, setLoading] = useState(true);
@@ -36,10 +48,13 @@ export function ReportsExplorerPage() {
       if (reportType) params.set("reportType", reportType);
       if (category) params.set("category", category);
       if (status) params.set("status", status);
+      if (dateFrom) params.set("dateFrom", dateFrom);
+      if (dateTo) params.set("dateTo", dateTo);
       params.set("sort", sort);
       params.set("page", String(page));
       params.set("limit", "9");
 
+      setSearchParams(params, { replace: true });
       const result = await apiRequest<PaginatedReports>(`/reports?${params.toString()}`);
       setData(result);
     } catch (err) {
@@ -47,11 +62,22 @@ export function ReportsExplorerPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, reportType, category, status, sort, page]);
+  }, [search, reportType, category, status, dateFrom, dateTo, sort, page, setSearchParams]);
 
   useEffect(() => {
     void loadReports();
   }, [loadReports]);
+
+  const clearFilters = () => {
+    setSearch("");
+    setReportType("");
+    setCategory("");
+    setStatus("");
+    setDateFrom("");
+    setDateTo("");
+    setSort("newest");
+    setPage(1);
+  };
 
   return (
     <>
@@ -162,6 +188,41 @@ export function ReportsExplorerPage() {
               <option value="oldest">Oldest First</option>
             </select>
           </div>
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            gap: 12,
+            flexWrap: "wrap",
+            alignItems: "flex-end",
+          }}
+        >
+          <div style={{ minWidth: 160 }}>
+            <Input
+              label="Incident From"
+              type="date"
+              value={dateFrom}
+              onChange={(e) => {
+                setDateFrom(e.target.value);
+                setPage(1);
+              }}
+            />
+          </div>
+          <div style={{ minWidth: 160 }}>
+            <Input
+              label="Incident To"
+              type="date"
+              value={dateTo}
+              onChange={(e) => {
+                setDateTo(e.target.value);
+                setPage(1);
+              }}
+            />
+          </div>
+          <Button variant="secondary" size="sm" onClick={clearFilters}>
+            Clear Filters
+          </Button>
         </div>
       </Card>
 

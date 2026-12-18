@@ -55,6 +55,7 @@ const mockUser = {
 
 describe("Frontend Authentication & Profile Flows", () => {
   afterEach(() => {
+    document.cookie = "lostloop_has_session=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
     vi.unstubAllGlobals();
   });
 
@@ -152,11 +153,15 @@ describe("Frontend Authentication & Profile Flows", () => {
     fireEvent.change(screen.getByLabelText("New Password"), {
       target: { value: "NewPassword456!" },
     });
+    fireEvent.change(screen.getByLabelText("Confirm New Password"), {
+      target: { value: "NewPassword456!" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Reset Password" }));
     expect(await screen.findByText(/Password reset successful/i)).toBeInTheDocument();
   });
 
   it("restores session, updates profile, and logs out", async () => {
+    document.cookie = "lostloop_has_session=1; path=/";
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.includes("/auth/refresh")) {
         return Promise.resolve({
@@ -212,6 +217,7 @@ describe("Frontend Authentication & Profile Flows", () => {
   });
 
   it("deduplicates concurrent refreshSession calls under React StrictMode", async () => {
+    document.cookie = "lostloop_has_session=1; path=/";
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.includes("/auth/refresh")) {
         return Promise.resolve({
@@ -255,5 +261,46 @@ describe("Frontend Authentication & Profile Flows", () => {
     expect(await screen.findByText("Profile Settings")).toBeInTheDocument();
     const refreshCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes("/auth/refresh"));
     expect(refreshCalls).toHaveLength(1);
+  });
+
+  it("sends only one verify-email request per token under React StrictMode", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("/auth/verify-email")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: { message: "Email address verified successfully. You can now sign in." },
+          }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, data: { csrfToken: "csrf-123" } }),
+      });
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <StrictMode>
+        <MemoryRouter initialEntries={["/verify-email?token=strictmode_token_12345"]}>
+          <AuthProvider>
+            <AppShell>
+              <Routes>
+                <Route path="/verify-email" element={<VerifyEmailPage />} />
+              </Routes>
+            </AppShell>
+          </AuthProvider>
+        </MemoryRouter>
+      </StrictMode>,
+    );
+
+    expect(
+      await screen.findByText("Email address verified successfully. You can now sign in."),
+    ).toBeInTheDocument();
+    const verifyCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes("/auth/verify-email"));
+    expect(verifyCalls).toHaveLength(1);
   });
 });

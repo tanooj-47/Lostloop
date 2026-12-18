@@ -31,6 +31,8 @@ apps/api/uploads/
 
 # Coverage
 coverage/
+playwright-report/
+test-results/
 
 # OS & Editor
 .DS_Store

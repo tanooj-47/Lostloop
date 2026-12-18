@@ -1,0 +1,318 @@
+import { execFileSync } from "node:child_process";
+import { expect, test, type Page } from "@playwright/test";
+
+const API_URL = "http://localhost:4000/api/v1";
+const MAILPIT_URL = "http://localhost:8025/api/v1";
+const PASSWORD = "QaPassword123!";
+const NEW_PASSWORD = "QaPassword456!";
+
+const TINY_PNG = Buffer.from(
+  "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+  "hex",
+);
+
+async function fetchMailpitLink(recipientEmail: string, subjectIncludes: string): Promise<string> {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const listRes = await fetch(`${MAILPIT_URL}/messages?limit=25`);
+    const listJson = (await listRes.json()) as {
+      messages: Array<{ ID: string; Subject: string; To: Array<{ Address: string }> }>;
+    };
+    const match = listJson.messages.find(
+      (m) =>
+        m.To.some((t) => t.Address.toLowerCase() === recipientEmail.toLowerCase()) &&
+        m.Subject.includes(subjectIncludes),
+    );
+    if (match) {
+      const detailRes = await fetch(`${MAILPIT_URL}/message/${match.ID}`);
+      const detailJson = (await detailRes.json()) as { Text: string };
+      const tokenMatch = detailJson.Text.match(/token=([^\s&]+)/);
+      if (tokenMatch?.[1]) {
+        return decodeURIComponent(tokenMatch[1]);
+      }
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error(`Timed out waiting for ${subjectIncludes} email to ${recipientEmail}`);
+}
+
+async function registerAndVerifyViaUi(page: Page, email: string, fullName: string): Promise<void> {
+  await page.goto("/register");
+  await page.getByLabel("Full Name").fill(fullName);
+  await page.getByLabel("Email Address").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("Confirm Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Create Account" }).click();
+  await expect(page.getByText(/Registration successful/i)).toBeVisible();
+
+  const token = await fetchMailpitLink(email, "Verify");
+  await page.goto(`/verify-email?token=${encodeURIComponent(token)}`);
+  await expect(page.getByText(/verified successfully/i)).toBeVisible();
+}
+
+async function loginViaUi(page: Page, email: string, password: string): Promise<void> {
+  await page.goto("/login");
+  await page.getByLabel("Email Address").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign In" }).click();
+  await expect(page).toHaveURL(/\/profile$/);
+}
+
+test.describe("LostLoop Full Browser QA E2E", () => {
+  const runId = Date.now().toString(36);
+  const finderEmail = `qa-finder-${runId}@lostloop-qa.local`;
+  const claimantEmail = `qa-claimant-${runId}@lostloop-qa.local`;
+  const competitorEmail = `qa-competitor-${runId}@lostloop-qa.local`;
+
+  test.afterAll(() => {
+    try {
+      execFileSync(
+        "docker",
+        [
+          "exec",
+          "lostloop-postgres",
+          "psql",
+          "-U",
+          "lostloop",
+          "-d",
+          "lostloop",
+          "-c",
+          `DELETE FROM users WHERE email LIKE 'qa-%-${runId}@lostloop-qa.local';`,
+        ],
+        { stdio: "ignore" },
+      );
+    } catch {
+      // Ignore cleanup error
+    }
+  });
+
+  test("verifies public routes, 404, protected redirects, and responsive viewports with zero console errors", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { name: "Find what was lost. Return what was found." }),
+    ).toBeVisible();
+    await expect(page.getByText("Healthy")).toBeVisible();
+    await expect(page.getByText("Enabled")).toHaveCount(2);
+
+    // 404 page
+    await page.goto("/non-existent-route-qa");
+    await expect(page.getByText("Page Not Found (404)")).toBeVisible();
+
+    // Protected route redirects
+    for (const protectedPath of [
+      "/profile",
+      "/reports/new",
+      "/reports/mine",
+      "/claims/mine",
+      "/claims/received",
+    ]) {
+      await page.goto(protectedPath);
+      await expect(page).toHaveURL(/\/login$/);
+    }
+
+    // Responsive viewport checks (no horizontal overflow + mobile menu)
+    for (const vp of [
+      { width: 1440, height: 900 },
+      { width: 1366, height: 768 },
+      { width: 768, height: 1024 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto("/reports");
+      await expect(page.getByRole("heading", { name: "Reports Explorer" })).toBeVisible();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      );
+      expect(overflow).toBe(false);
+    }
+
+    // Mobile menu toggle on 390x844
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Menu" }).click();
+    await expect(page.getByRole("link", { name: "Sign In", exact: true })).toBeVisible();
+
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("executes complete auth, reporting, and claims lifecycle across real users", async ({
+    browser,
+  }) => {
+    const finderCtx = await browser.newContext();
+    const claimantCtx = await browser.newContext();
+    const competitorCtx = await browser.newContext();
+    const finderPage = await finderCtx.newPage();
+    const claimantPage = await claimantCtx.newPage();
+    const competitorPage = await competitorCtx.newPage();
+
+    try {
+      // 1. Registration validation (password mismatch) & registration + Mailpit verification
+      await finderPage.goto("/register");
+      await finderPage.getByLabel("Full Name").fill("QA Finder");
+      await finderPage.getByLabel("Email Address").fill(finderEmail);
+      await finderPage.getByLabel("Password", { exact: true }).fill(PASSWORD);
+      await finderPage.getByLabel("Confirm Password").fill("Mismatch123!");
+      await finderPage.getByRole("button", { name: "Create Account" }).click();
+      await expect(finderPage.getByRole("alert")).toHaveText(/Passwords do not match/i);
+
+      await registerAndVerifyViaUi(finderPage, finderEmail, "QA Finder");
+      await registerAndVerifyViaUi(claimantPage, claimantEmail, "QA Claimant");
+      await registerAndVerifyViaUi(competitorPage, competitorEmail, "QA Competitor");
+
+      // 2. Login, session refresh persistence, profile update, and password reset
+      await loginViaUi(finderPage, finderEmail, PASSWORD);
+      await finderPage.reload();
+      await expect(finderPage.getByRole("heading", { name: "Profile Settings" })).toBeVisible();
+
+      await finderPage.getByLabel("Full Name").fill("QA Finder Updated");
+      await finderPage.getByRole("button", { name: "Save Profile" }).click();
+      await expect(finderPage.getByText("Profile updated successfully.")).toBeVisible();
+
+      // Logout + Forgot/Reset password flow on competitor
+      await loginViaUi(competitorPage, competitorEmail, PASSWORD);
+      await competitorPage.getByRole("button", { name: "Sign Out", exact: true }).first().click();
+      await expect(competitorPage).toHaveURL(/\/login$/);
+
+      await competitorPage.goto("/forgot-password");
+      await competitorPage.getByLabel("Email Address").fill(competitorEmail);
+      await competitorPage.getByRole("button", { name: "Send Reset Link" }).click();
+      await expect(competitorPage.getByRole("status")).toBeVisible();
+
+      const resetToken = await fetchMailpitLink(competitorEmail, "Reset");
+      await competitorPage.goto(`/reset-password?token=${encodeURIComponent(resetToken)}`);
+      await competitorPage.getByLabel("New Password", { exact: true }).fill(NEW_PASSWORD);
+      await competitorPage.getByLabel("Confirm New Password", { exact: true }).fill(NEW_PASSWORD);
+      await competitorPage.getByRole("button", { name: "Reset Password" }).click();
+      await expect(competitorPage.getByText(/Password reset successful/i)).toBeVisible();
+      await loginViaUi(competitorPage, competitorEmail, NEW_PASSWORD);
+
+      // 3. Finder creates FOUND report with photo upload
+      await finderPage.goto("/reports/new");
+      await finderPage.getByRole("button", { name: "I Found an Item" }).click();
+      const foundTitle = `QA Found Watch ${runId}`;
+      await finderPage.getByLabel("Item Title").fill(foundTitle);
+      await finderPage
+        .getByLabel("Public Description")
+        .fill("Silver wristwatch found near Main Library desk.");
+      await finderPage.getByLabel("Approximate Location").fill("Main Library");
+      await finderPage
+        .getByLabel(/Private Identifying Details/i)
+        .fill("Private-Finder-Serial-7788");
+      await finderPage.getByLabel(/Item Photographs/i).setInputFiles({
+        name: "watch.png",
+        mimeType: "image/png",
+        buffer: TINY_PNG,
+      });
+      await expect(finderPage.getByAltText("Preview 1")).toBeVisible();
+      await finderPage.getByRole("button", { name: "Submit Report" }).click();
+
+      await expect(finderPage).toHaveURL(/\/reports\/[0-9a-f-]+$/);
+      const foundReportUrl = finderPage.url();
+      const foundReportId = foundReportUrl.split("/").pop()!;
+      await expect(finderPage.getByText("Private-Finder-Serial-7788")).toBeVisible();
+
+      // Edit FOUND report
+      await finderPage.getByRole("button", { name: "Edit Report" }).click();
+      await finderPage.getByLabel("Color").fill("Silver");
+      await finderPage.getByRole("button", { name: "Save Changes" }).click();
+      await expect(finderPage.getByText("Silver", { exact: true })).toBeVisible();
+
+      // 4. Claimant logs in, creates a LOST report, browses Explorer, verifies privacy
+      await loginViaUi(claimantPage, claimantEmail, PASSWORD);
+      await claimantPage.goto("/reports/new");
+      await claimantPage.getByRole("button", { name: "I Lost an Item" }).click();
+      const lostTitle = `QA Lost Watch ${runId}`;
+      await claimantPage.getByLabel("Item Title").fill(lostTitle);
+      await claimantPage
+        .getByLabel("Public Description")
+        .fill("Lost my silver watch near the library yesterday.");
+      await claimantPage.getByLabel("Approximate Location").fill("Main Library");
+      await claimantPage.getByRole("button", { name: "Submit Report" }).click();
+      await expect(claimantPage).toHaveURL(/\/reports\/[0-9a-f-]+$/);
+
+      // Search in Explorer & refresh with query params
+      await claimantPage.goto("/reports");
+      await claimantPage.getByLabel("Search").fill(foundTitle);
+      await expect(claimantPage.getByText(foundTitle)).toBeVisible();
+      await claimantPage.reload();
+      await expect(claimantPage.getByText(foundTitle)).toBeVisible();
+
+      // Open FOUND detail as claimant -> private finder identifiers hidden, Claim button visible
+      await claimantPage.getByRole("link", { name: foundTitle }).first().click();
+      await expect(claimantPage.getByText("Private-Finder-Serial-7788")).not.toBeVisible();
+      await claimantPage.getByRole("link", { name: "Claim This Item" }).click();
+
+      // 5. Claimant submits claim with linked LOST report + private evidence
+      await claimantPage
+        .getByLabel("Ownership Explanation")
+        .fill("I left my watch on the 2nd floor study table.");
+      await claimantPage
+        .getByLabel("Private Identifying Details")
+        .fill("Engraved QA-OWNER-MARK on clasp");
+      await claimantPage.getByLabel(/Link Existing LOST Report/i).selectOption({ index: 1 });
+      await claimantPage.getByLabel(/Private Evidence Photographs/i).setInputFiles({
+        name: "evidence.png",
+        mimeType: "image/png",
+        buffer: TINY_PNG,
+      });
+      await claimantPage.getByRole("button", { name: "Submit Ownership Claim" }).click();
+      await expect(claimantPage).toHaveURL(/\/claims\/[0-9a-f-]+$/);
+      const claimantClaimUrl = claimantPage.url();
+      await expect(claimantPage.getByText("Engraved QA-OWNER-MARK on clasp")).toBeVisible();
+
+      // Competitor submits a competing claim, and tries to access claimant's claim -> denied
+      await competitorPage.goto(claimantClaimUrl);
+      await expect(competitorPage.getByRole("alert")).toHaveText(/permission/i);
+
+      await competitorPage.goto(`/reports/${foundReportId}/claim`);
+      await competitorPage
+        .getByLabel("Ownership Explanation")
+        .fill("Competing claim for testing approval resolution.");
+      await competitorPage
+        .getByLabel("Private Identifying Details")
+        .fill("Generic silver band");
+      await competitorPage.getByRole("button", { name: "Submit Ownership Claim" }).click();
+      await expect(competitorPage).toHaveURL(/\/claims\/[0-9a-f-]+$/);
+
+      // 6. Finder reviews Claims Received & approves Claimant's claim
+      await finderPage.goto("/claims/received");
+      await expect(finderPage.getByText(foundTitle).first()).toBeVisible();
+      await finderPage.goto(claimantClaimUrl);
+      await expect(finderPage.getByText("Engraved QA-OWNER-MARK on clasp")).toBeVisible();
+
+      await finderPage.getByLabel(/Private Reviewer Notes/i).fill("Clasp engraving verified.");
+      await finderPage.getByRole("button", { name: "Approve Claim" }).click();
+      await finderPage.getByRole("button", { name: "Confirm APPROVED" }).click();
+      await expect(finderPage.getByText("APPROVED", { exact: true })).toBeVisible();
+
+      // Verify FOUND report is CLOSED and competing claim is REJECTED
+      await finderPage.goto(foundReportUrl);
+      await expect(finderPage.getByText("CLOSED", { exact: true })).toBeVisible();
+
+      await competitorPage.goto("/claims/mine");
+      await expect(competitorPage.getByText("REJECTED", { exact: true })).toBeVisible();
+
+      // Verify Claimant's My Reports can delete their own LOST report
+      await claimantPage.goto("/reports/mine");
+      await expect(claimantPage.getByText(lostTitle)).toBeVisible();
+      await claimantPage.getByRole("button", { name: "Delete" }).first().click();
+      await claimantPage.getByRole("button", { name: "Confirm Delete" }).first().click();
+      await expect(claimantPage.getByText(lostTitle)).not.toBeVisible();
+
+      // Verify API health endpoint directly
+      const healthRes = await fetch(`${API_URL}/health`);
+      expect(healthRes.status).toBe(200);
+    } finally {
+      await finderCtx.close();
+      await claimantCtx.close();
+      await competitorCtx.close();
+    }
+  });
+});

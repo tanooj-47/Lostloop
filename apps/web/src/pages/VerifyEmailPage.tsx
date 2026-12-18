@@ -6,6 +6,21 @@ import { Card, CardDescription, CardHeader, CardTitle } from "../components/ui/C
 import { Input } from "../components/ui/Input.js";
 import { ApiClientError, apiRequest } from "../lib/api-client.js";
 
+const verificationRequests = new Map<string, Promise<MessageResponse>>();
+
+function verifyTokenOnce(token: string): Promise<MessageResponse> {
+  const existing = verificationRequests.get(token);
+  if (existing) {
+    return existing;
+  }
+  const promise = apiRequest<MessageResponse>("/auth/verify-email", {
+    method: "POST",
+    body: { token },
+  });
+  verificationRequests.set(token, promise);
+  return promise;
+}
+
 export function VerifyEmailPage() {
   const [searchParams] = useSearchParams();
   const tokenFromUrl = searchParams.get("token") ?? "";
@@ -28,10 +43,7 @@ export function VerifyEmailPage() {
       setStatus("verifying");
       setMessage(null);
       try {
-        const res = await apiRequest<MessageResponse>("/auth/verify-email", {
-          method: "POST",
-          body: { token: tokenFromUrl },
-        });
+        const res = await verifyTokenOnce(tokenFromUrl);
         if (active) {
           setStatus("verified");
           setMessage(res.message);

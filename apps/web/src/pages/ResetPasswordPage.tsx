@@ -12,6 +12,7 @@ export function ResetPasswordPage() {
 
   const [token, setToken] = useState(tokenFromUrl);
   const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -35,6 +36,10 @@ export function ResetPasswordPage() {
       );
       return;
     }
+    if (newPassword !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -44,6 +49,7 @@ export function ResetPasswordPage() {
       });
       setSuccessMessage(res.message);
       setNewPassword("");
+      setConfirmPassword("");
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Password reset failed.");
     } finally {
@@ -97,6 +103,16 @@ export function ResetPasswordPage() {
               hint="Include at least 1 uppercase letter, 1 lowercase letter, and 1 number."
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
+              autoComplete="new-password"
+              required
+            />
+            <Input
+              label="Confirm New Password"
+              type="password"
+              name="confirmPassword"
+              placeholder="Re-enter your new password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
               autoComplete="new-password"
               required
             />

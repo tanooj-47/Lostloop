@@ -6,6 +6,7 @@ import { generateOpaqueToken } from "../utils/crypto.js";
 
 export const REFRESH_COOKIE_NAME = "lostloop_refresh_token";
 export const CSRF_COOKIE_NAME = "lostloop_csrf_token";
+export const HAS_SESSION_COOKIE_NAME = "lostloop_has_session";
 
 export function setRefreshCookie(res: Response, rawToken: string): void {
   const env = getEnv();
@@ -14,6 +15,13 @@ export function setRefreshCookie(res: Response, rawToken: string): void {
     secure: env.COOKIE_SECURE,
     sameSite: env.COOKIE_SAMESITE,
     path: "/api/v1/auth",
+    maxAge: env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000,
+  });
+  res.cookie(HAS_SESSION_COOKIE_NAME, "1", {
+    httpOnly: false,
+    secure: env.COOKIE_SECURE,
+    sameSite: env.COOKIE_SAMESITE,
+    path: "/",
     maxAge: env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000,
   });
 }
@@ -25,6 +33,12 @@ export function clearRefreshCookie(res: Response): void {
     secure: env.COOKIE_SECURE,
     sameSite: env.COOKIE_SAMESITE,
     path: "/api/v1/auth",
+  });
+  res.clearCookie(HAS_SESSION_COOKIE_NAME, {
+    httpOnly: false,
+    secure: env.COOKIE_SECURE,
+    sameSite: env.COOKIE_SAMESITE,
+    path: "/",
   });
 }
 

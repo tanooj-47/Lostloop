@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import type { AuthSessionData, MessageResponse, UserProfile } from "@lostloop/shared";
-import { apiRequest } from "../lib/api-client.js";
+import { apiRequest, getCookieValue } from "../lib/api-client.js";
 
 interface AuthContextValue {
   user: UserProfile | null;
@@ -66,7 +66,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     void (async () => {
-      await refreshSession();
+      if (getCookieValue("lostloop_has_session") === "1") {
+        await refreshSession();
+      }
       if (active) {
         setIsInitializing(false);
       }
