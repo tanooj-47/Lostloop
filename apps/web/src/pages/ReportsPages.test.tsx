@@ -152,6 +152,13 @@ describe("Frontend Reporting Pages", () => {
           json: async () => ({ success: true, data: sampleReport }),
         });
       }
+      if (url.includes(`/reports/${sampleReport.id}/matches`)) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, data: [] }),
+        });
+      }
       if (url.includes(`/reports/${sampleReport.id}`)) {
         return Promise.resolve({
           ok: true,
@@ -215,6 +222,13 @@ describe("Frontend Reporting Pages", () => {
           ok: true,
           status: 200,
           json: async () => ({ success: true, data: [sampleReport] }),
+        });
+      }
+      if (url.includes(`/reports/${sampleReport.id}/matches`)) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, data: [] }),
         });
       }
       if (url.includes(`/reports/${sampleReport.id}`)) {

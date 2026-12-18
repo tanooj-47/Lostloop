@@ -11,6 +11,7 @@ import { getEnv } from "../config/env.js";
 import { getPool } from "../db/pool.js";
 import { AppError } from "../errors/app-error.js";
 import { detectValidatedImageType } from "../utils/image-validation.js";
+import { markMatchClaimSubmitted, resolveMatchesForReport } from "./matching/matching.service.js";
 import { getEvidenceStorageProvider } from "./storage/index.js";
 
 interface ClaimJoinedRow {
@@ -232,6 +233,7 @@ export async function submitClaim(
     throw err;
   }
 
+  await markMatchClaimSubmitted(input.reportId, input.linkedLostReportId);
   return getClaimById(insertedId, { userId: claimantUserId, role: "USER" });
 }
 
@@ -603,6 +605,9 @@ export async function decideClaim(
     }
 
     await client.query("COMMIT");
+    if (input.decision === "APPROVED") {
+      await resolveMatchesForReport(report.id);
+    }
   } catch (err) {
     await client.query("ROLLBACK");
     throw err;

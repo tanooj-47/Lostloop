@@ -19,7 +19,7 @@ async def health_check() -> HealthResponse:
         environment=settings.environment,
         timestamp=datetime.now(timezone.utc),
         capabilities={
-            "text_embeddings": "not_implemented_phase_1",
-            "image_embeddings": "not_implemented_phase_1",
+            "text_embeddings": settings.text_provider,
+            "image_embeddings": settings.image_provider,
         },
     )

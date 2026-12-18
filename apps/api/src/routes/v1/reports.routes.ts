@@ -3,6 +3,7 @@ import multer from "multer";
 import type {
   ApiSuccessResponse,
   ClaimSummary,
+  MatchItem,
   MessageResponse,
   OwnerItemReport,
   PaginatedReports,
@@ -23,6 +24,10 @@ import {
   uuidParamSchema,
 } from "../../schemas/report.schemas.js";
 import { listReportClaims } from "../../services/claim.service.js";
+import {
+  listMatchesForReport,
+  processReportMatching,
+} from "../../services/matching/matching.service.js";
 import {
   addReportImages,
   createReport,
@@ -147,6 +152,44 @@ export function createReportsRouter(options?: { rateLimitMax?: number }) {
       const payload: ApiSuccessResponse<ClaimSummary[]> = {
         success: true,
         data: claims,
+        ...(req.requestId ? { requestId: req.requestId } : {}),
+      };
+      res.status(200).json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get("/:id/matches", requireAuth, async (req, res, next) => {
+    try {
+      const id = validateUuid(String(req.params.id ?? ""));
+      const includeDismissed = req.query.includeDismissed === "true";
+      const matches = await listMatchesForReport(id, req.auth!, includeDismissed);
+      const payload: ApiSuccessResponse<MatchItem[]> = {
+        success: true,
+        data: matches,
+        ...(req.requestId ? { requestId: req.requestId } : {}),
+      };
+      res.status(200).json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post("/:id/matches/refresh", requireAuth, writeLimiter, async (req, res, next) => {
+    try {
+      const id = validateUuid(String(req.params.id ?? ""));
+      // Verify report ownership/staff access before triggering reprocessing
+      await listMatchesForReport(id, req.auth!, true);
+      const result = await processReportMatching(id, { force: true });
+      const matches = await listMatchesForReport(id, req.auth!, false);
+      const payload: ApiSuccessResponse<{
+        processed: boolean;
+        matchesUpserted: number;
+        matches: MatchItem[];
+      }> = {
+        success: true,
+        data: { ...result, matches },
         ...(req.requestId ? { requestId: req.requestId } : {}),
       };
       res.status(200).json(payload);

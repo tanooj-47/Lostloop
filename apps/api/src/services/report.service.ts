@@ -12,6 +12,8 @@ import { getEnv } from "../config/env.js";
 import { getPool } from "../db/pool.js";
 import { AppError } from "../errors/app-error.js";
 import { detectValidatedImageType } from "../utils/image-validation.js";
+import { resolveMatchesForReport } from "./matching/matching.service.js";
+import { enqueueReportMatching } from "./matching/queue.js";
 import { getStorageProvider } from "./storage/index.js";
 
 interface ReportRow {
@@ -196,6 +198,7 @@ export async function createReport(
   if (!row) {
     throw new Error("Failed to create report");
   }
+  void enqueueReportMatching(row.id);
   return mapOwnerReport(row, []);
 }
 
@@ -412,6 +415,7 @@ export async function updateReport(
   );
 
   const row = updatedRes.rows[0]!;
+  void enqueueReportMatching(row.id);
   const imagesMap = await fetchImagesByReportIds([row.id]);
   return mapOwnerReport(row, imagesMap.get(row.id) ?? []);
 }
@@ -443,6 +447,11 @@ export async function updateReportStatus(
   );
 
   const row = res.rows[0]!;
+  if (status === "CLOSED") {
+    await resolveMatchesForReport(row.id);
+  } else {
+    void enqueueReportMatching(row.id);
+  }
   const imagesMap = await fetchImagesByReportIds([row.id]);
   return mapOwnerReport(row, imagesMap.get(row.id) ?? []);
 }
@@ -486,6 +495,7 @@ export async function deleteReport(
 
   const storage = getStorageProvider();
   await Promise.all(storageKeysToDelete.map((key) => storage.deleteImage(key)));
+  await resolveMatchesForReport(reportId);
 }
 
 export async function addReportImages(
@@ -565,6 +575,7 @@ export async function addReportImages(
     }
 
     await client.query("COMMIT");
+    void enqueueReportMatching(reportId);
     return insertedImages;
   } catch (err) {
     await client.query("ROLLBACK");
@@ -601,6 +612,7 @@ export async function removeReportImage(
   }
 
   await getStorageProvider().deleteImage(deleted.storage_key);
+  void enqueueReportMatching(reportId);
 }
 
 export async function getReportImageContent(

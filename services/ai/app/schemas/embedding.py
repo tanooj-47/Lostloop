@@ -2,12 +2,19 @@ from pydantic import BaseModel, Field
 
 
 class TextEmbeddingRequest(BaseModel):
-    """Input contract reserved for future text embedding generation."""
+    """Public report attributes used to compute a semantic text embedding."""
 
-    text: str = Field(min_length=1, max_length=5000)
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(min_length=1, max_length=3000)
+    category: str = Field(min_length=1, max_length=64)
+    item_brand: str | None = Field(default=None, max_length=100)
+    item_color: str | None = Field(default=None, max_length=100)
 
 
-class ImageEmbeddingRequest(BaseModel):
-    """Input contract reserved for future image embedding generation."""
+class EmbeddingVectorResponse(BaseModel):
+    """Normalized embedding vector returned by the AI service."""
 
-    image_uri: str = Field(min_length=1)
+    provider: str
+    model: str
+    dimensions: int
+    vector: list[float]

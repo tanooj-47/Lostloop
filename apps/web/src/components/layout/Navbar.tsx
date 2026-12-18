@@ -105,6 +105,15 @@ export function Navbar() {
                 Claims Received
               </NavLink>
               <NavLink
+                to="/matches"
+                onClick={closeMenu}
+                className={({ isActive }) =>
+                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+                }
+              >
+                Matches
+              </NavLink>
+              <NavLink
                 to="/profile"
                 onClick={closeMenu}
                 className={({ isActive }) =>

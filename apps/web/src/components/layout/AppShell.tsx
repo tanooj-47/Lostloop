@@ -14,7 +14,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <span>
             <strong>{BRAND.name}</strong> — {BRAND.tagline}
           </span>
-          <span className="ll-mono">Phase 4 · Claims &amp; Verification</span>
+          <span className="ll-mono">Phase 5 · AI Matching</span>
         </div>
       </footer>
     </div>

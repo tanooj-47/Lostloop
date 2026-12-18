@@ -7,6 +7,8 @@ import { ClaimsReceivedPage } from "./pages/ClaimsReceivedPage.js";
 import { CreateReportPage } from "./pages/CreateReportPage.js";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.js";
 import { LoginPage } from "./pages/LoginPage.js";
+import { MatchDetailPage } from "./pages/MatchDetailPage.js";
+import { MatchesPage } from "./pages/MatchesPage.js";
 import { MyClaimsPage } from "./pages/MyClaimsPage.js";
 import { MyReportsPage } from "./pages/MyReportsPage.js";
 import { NotFoundPage } from "./pages/NotFoundPage.js";
@@ -71,6 +73,22 @@ export function AppRoutes() {
           element={
             <ProtectedRoute>
               <ClaimDetailPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/matches"
+          element={
+            <ProtectedRoute>
+              <MatchesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/matches/:id"
+          element={
+            <ProtectedRoute>
+              <MatchDetailPage />
             </ProtectedRoute>
           }
         />

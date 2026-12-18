@@ -59,6 +59,8 @@ const envSchema = z
     MAX_IMAGE_SIZE_BYTES: z.coerce.number().int().min(1024).max(20 * 1024 * 1024).default(5 * 1024 * 1024),
     MAX_IMAGES_PER_REPORT: z.coerce.number().int().min(1).max(10).default(5),
     MAX_EVIDENCE_FILES_PER_CLAIM: z.coerce.number().int().min(1).max(5).default(3),
+    MATCH_MIN_SCORE: z.coerce.number().min(0).max(1).default(0.35),
+    MATCH_MAX_SUGGESTIONS: z.coerce.number().int().min(1).max(50).default(10),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === "production" && data.JWT_ACCESS_SECRET === DEV_JWT_SECRET) {

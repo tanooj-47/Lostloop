@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } fr
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   REPORT_CATEGORIES,
+  type MatchItem,
   type OwnerItemReport,
   type PublicItemReport,
   type ReportCategory,
@@ -40,6 +41,11 @@ export function ReportDetailPage() {
   const [actionBusy, setActionBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  const [matches, setMatches] = useState<MatchItem[]>([]);
+  const [matchesLoading, setMatchesLoading] = useState(false);
+  const [matchesError, setMatchesError] = useState<string | null>(null);
+  const [showDismissed, setShowDismissed] = useState(false);
+
   const fetchReport = useCallback(async () => {
     if (!id) return;
     setLoading(true);
@@ -70,6 +76,48 @@ export function ReportDetailPage() {
       void fetchReport();
     }
   }, [isInitializing, fetchReport]);
+
+  const fetchMatches = useCallback(async () => {
+    if (!id || !accessToken || !report?.isOwner || report.status !== "OPEN") {
+      return;
+    }
+    setMatchesLoading(true);
+    setMatchesError(null);
+    try {
+      const data = await apiRequest<MatchItem[]>(
+        `/reports/${id}/matches?includeDismissed=${showDismissed ? "true" : "false"}`,
+        { accessToken },
+      );
+      setMatches(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setMatchesError(err instanceof ApiClientError ? err.message : "Failed to load AI matches.");
+    } finally {
+      setMatchesLoading(false);
+    }
+  }, [id, accessToken, report?.isOwner, report?.status, showDismissed]);
+
+  useEffect(() => {
+    void fetchMatches();
+  }, [fetchMatches]);
+
+  const handleRefreshMatches = async () => {
+    if (!id || !accessToken) return;
+    setMatchesLoading(true);
+    setMatchesError(null);
+    try {
+      const res = await apiRequest<{ matches: MatchItem[] }>(`/reports/${id}/matches/refresh`, {
+        method: "POST",
+        accessToken,
+      });
+      setMatches(res.matches);
+    } catch (err) {
+      setMatchesError(
+        err instanceof ApiClientError ? err.message : "AI matching is currently unavailable.",
+      );
+    } finally {
+      setMatchesLoading(false);
+    }
+  };
 
   const handleSaveEdit = async (e: FormEvent) => {
     e.preventDefault();
@@ -438,6 +486,74 @@ export function ReportDetailPage() {
           </div>
         ) : null}
       </Card>
+
+      {ownerView && report.status === "OPEN" ? (
+        <Card>
+          <CardHeader>
+            <div>
+              <CardTitle>Potential AI Matches ({matches.length})</CardTitle>
+              <CardDescription>
+                Ranked by hybrid text, visual, attribute, and spatiotemporal similarity.
+              </CardDescription>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowDismissed((prev) => !prev)}
+                disabled={matchesLoading}
+              >
+                {showDismissed ? "Hide Dismissed" : "Show Dismissed"}
+              </Button>
+              <Button
+                variant="navy"
+                size="sm"
+                onClick={() => void handleRefreshMatches()}
+                disabled={matchesLoading}
+              >
+                {matchesLoading ? "Processing..." : "Refresh Matches"}
+              </Button>
+            </div>
+          </CardHeader>
+
+          {matchesError ? (
+            <div className="ll-alert ll-alert--error" role="alert">
+              {matchesError}
+            </div>
+          ) : matchesLoading ? (
+            <p className="ll-card-description" role="status">
+              Checking AI match candidates...
+            </p>
+          ) : matches.length === 0 ? (
+            <p className="ll-card-description">
+              No potential matches found yet. Matching runs automatically in the background or via
+              Refresh Matches.
+            </p>
+          ) : (
+            <ul className="ll-kv-list">
+              {matches.map((m) => {
+                const other = m.perspective === "LOST_OWNER" ? m.foundReport : m.lostReport;
+                return (
+                  <li key={m.id} className="ll-kv-row">
+                    <div>
+                      <Link to={`/matches/${m.id}`} className="ll-link">
+                        {other.title}
+                      </Link>
+                      <div style={{ fontSize: 12, color: "var(--ll-text-muted)" }}>
+                        {other.locationDescription} · {other.incidentDate}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                      <Badge tone="ok">{Math.round(m.relevanceScore * 100)}% Match</Badge>
+                      <Badge tone="neutral">{m.status}</Badge>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+      ) : null}
     </div>
   );
 }

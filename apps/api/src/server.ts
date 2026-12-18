@@ -3,9 +3,12 @@ import { getEnv } from "./config/env.js";
 import { logger } from "./config/logger.js";
 import { closeRedis } from "./config/redis.js";
 import { closePool } from "./db/pool.js";
+import { closeMatchingQueue, startMatchingWorker } from "./services/matching/queue.js";
 
 const env = getEnv();
 const app = createApp();
+
+startMatchingWorker();
 
 const server = app.listen(env.API_PORT, env.API_HOST, () => {
   logger.info(
@@ -29,8 +32,8 @@ async function shutdown(signal: string): Promise<void> {
     }
 
     try {
-      await Promise.all([closePool(), closeRedis()]);
-      logger.info("PostgreSQL pool and Redis client closed");
+      await Promise.all([closeMatchingQueue(), closePool(), closeRedis()]);
+      logger.info("PostgreSQL pool, Redis client, and matching worker closed");
       process.exit(serverErr ? 1 : 0);
     } catch (poolErr) {
       logger.error({ err: poolErr }, "Error closing infrastructure connections");

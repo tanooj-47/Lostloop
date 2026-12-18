@@ -4,7 +4,7 @@
 
 LostLoop is an AI-powered lost-and-found platform designed to help people report lost and found items and identify potential matches using semantic vector search and geospatial filtering.
 
-> **Current Status:** Phase 4 — Claims & Ownership Verification
+> **Current Status:** Phase 5 — AI-Powered Matching Engine
 
 ## Repository Structure
 
@@ -21,7 +21,8 @@ lostloop/
 │   └── docker/
 │       └── postgres/        # Custom PostgreSQL 16 Dockerfile (pgvector + PostGIS)
 ├── docs/
-│   └── architecture.md      # Phase 1 architecture notes
+│   ├── architecture.md      # System architecture notes
+│   └── api-matching.md      # Phase 5 AI matching engine & scoring docs
 ├── docker-compose.yml       # Local PostgreSQL (pgvector + PostGIS) and Redis
 ├── package.json             # Root workspace scripts & tooling
 ├── pnpm-workspace.yaml      # pnpm workspace configuration

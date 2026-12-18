@@ -177,3 +177,45 @@ export interface ClaimEvidencePayload {
   identifyingDetails: string;
   attachments: ClaimEvidenceAttachment[];
 }
+
+export type MatchStatus = "SUGGESTED" | "VIEWED" | "DISMISSED" | "CLAIM_SUBMITTED" | "RESOLVED";
+
+export interface MatchExplanation {
+  signal: "text" | "image" | "category" | "attribute" | "geo" | "temporal";
+  reason: string;
+  contribution: number;
+}
+
+export interface MatchComponentScores {
+  textScore: number;
+  imageScore: number | null;
+  categoryScore: number;
+  attributeScore: number | null;
+  geoScore: number | null;
+  temporalScore: number;
+}
+
+export interface MatchItem {
+  id: string;
+  lostReport: PublicItemReport;
+  foundReport: PublicItemReport;
+  perspective: "LOST_OWNER" | "FOUND_OWNER" | "STAFF";
+  scores: MatchComponentScores;
+  relevanceScore: number;
+  algorithmVersion: string;
+  explanations: MatchExplanation[];
+  missingSignals: string[];
+  status: MatchStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaginatedMatches {
+  items: MatchItem[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}

@@ -76,7 +76,7 @@ test.describe("LostLoop Full Browser QA E2E", () => {
           "-d",
           "lostloop",
           "-c",
-          `DELETE FROM users WHERE email LIKE 'qa-%-${runId}@lostloop-qa.local';`,
+          `DELETE FROM users WHERE email LIKE 'qa-%-${runId}@lostloop-qa.local' OR email LIKE 'qa-ai-%@lostloop-qa.local';`,
         ],
         { stdio: "ignore" },
       );
@@ -142,9 +142,10 @@ test.describe("LostLoop Full Browser QA E2E", () => {
     expect(consoleErrors).toEqual([]);
   });
 
-  test("executes complete auth, reporting, and claims lifecycle across real users", async ({
+  test("executes complete auth, reporting, claims, and AI matching lifecycle across real users", async ({
     browser,
   }) => {
+    test.setTimeout(90000);
     const finderCtx = await browser.newContext();
     const claimantCtx = await browser.newContext();
     const competitorCtx = await browser.newContext();
@@ -305,6 +306,53 @@ test.describe("LostLoop Full Browser QA E2E", () => {
       await claimantPage.getByRole("button", { name: "Delete" }).first().click();
       await claimantPage.getByRole("button", { name: "Confirm Delete" }).first().click();
       await expect(claimantPage.getByText(lostTitle)).not.toBeVisible();
+
+      // 7. Phase 5: Hybrid AI Matching workflow (FOUND wallet + LOST wallet)
+      const foundWalletTitle = `Black leather wallet with silver logo ${runId}`;
+      const lostWalletTitle = `Black leather wallet ${runId}`;
+
+      await finderPage.goto("/reports/new");
+      await finderPage.getByRole("button", { name: "I Found an Item" }).click();
+      await finderPage.getByLabel("Item Title").fill(foundWalletTitle);
+      await finderPage.getByLabel("Public Description").fill(
+        "Found a black leather wallet with a small silver logo near the central library entrance.",
+      );
+      await finderPage.getByLabel("Category").selectOption("WALLET_BAG");
+      await finderPage.getByLabel(/Color/i).fill("Black");
+      await finderPage.getByLabel("Incident Date").fill("2026-12-10");
+      await finderPage.getByLabel("Approximate Location").fill("Central Library");
+      await finderPage.getByRole("button", { name: "Submit Report" }).click();
+      await expect(finderPage).toHaveURL(/\/reports\/[0-9a-f-]+$/);
+
+      await claimantPage.goto("/reports/new");
+      await claimantPage.getByRole("button", { name: "I Lost an Item" }).click();
+      await claimantPage.getByLabel("Item Title").fill(lostWalletTitle);
+      await claimantPage.getByLabel("Public Description").fill(
+        "Lost my black leather wallet with a small silver logo near the library.",
+      );
+      await claimantPage.getByLabel("Category").selectOption("WALLET_BAG");
+      await claimantPage.getByLabel(/Color/i).fill("Black");
+      await claimantPage.getByLabel("Incident Date").fill("2026-12-10");
+      await claimantPage.getByLabel("Approximate Location").fill("Central Library");
+      await claimantPage.getByRole("button", { name: "Submit Report" }).click();
+      await expect(claimantPage).toHaveURL(/\/reports\/[0-9a-f-]+$/);
+
+      await expect(claimantPage.getByText("Potential AI Matches")).toBeVisible();
+      await claimantPage.getByRole("button", { name: "Refresh Matches" }).click();
+      await expect(claimantPage.getByText(foundWalletTitle)).toBeVisible({ timeout: 15000 });
+
+      await claimantPage.getByRole("link", { name: "Matches", exact: true }).click();
+      await expect(claimantPage).toHaveURL(/\/matches$/);
+      await expect(claimantPage.getByRole("heading", { name: "AI Match Suggestions" })).toBeVisible();
+      await expect(claimantPage.getByText(foundWalletTitle).first()).toBeVisible();
+
+      await claimantPage.getByRole("link", { name: "Compare Match" }).first().click();
+      await expect(claimantPage).toHaveURL(/\/matches\/[0-9a-f-]+$/);
+      await expect(claimantPage.getByText("Side-by-Side Match Comparison")).toBeVisible();
+      await expect(claimantPage.getByText("Why These Reports Matched")).toBeVisible();
+
+      await claimantPage.getByRole("button", { name: "Dismiss Match" }).click();
+      await expect(claimantPage.getByText("DISMISSED")).toBeVisible();
 
       // Verify API health endpoint directly
       const healthRes = await fetch(`${API_URL}/health`);
