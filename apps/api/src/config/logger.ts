@@ -14,6 +14,7 @@ export function createLogger() {
         "req.body.password",
         "req.body.newPassword",
         "req.body.currentPassword",
+        "req.body.identifyingDetails",
       ],
       censor: "[REDACTED]",
     },

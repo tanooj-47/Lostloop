@@ -87,6 +87,24 @@ export function Navbar() {
                 My Reports
               </NavLink>
               <NavLink
+                to="/claims/mine"
+                onClick={closeMenu}
+                className={({ isActive }) =>
+                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+                }
+              >
+                My Claims
+              </NavLink>
+              <NavLink
+                to="/claims/received"
+                onClick={closeMenu}
+                className={({ isActive }) =>
+                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+                }
+              >
+                Claims Received
+              </NavLink>
+              <NavLink
                 to="/profile"
                 onClick={closeMenu}
                 className={({ isActive }) =>

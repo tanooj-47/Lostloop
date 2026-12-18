@@ -238,6 +238,11 @@ export function ReportDetailPage() {
 
           {ownerView ? (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {report.reportType === "FOUND" ? (
+                <Link to="/claims/received" className="ll-btn ll-btn--primary ll-btn--sm">
+                  Review Claims
+                </Link>
+              ) : null}
               <Button
                 variant="secondary"
                 size="sm"
@@ -274,6 +279,10 @@ export function ReportDetailPage() {
                 </Button>
               )}
             </div>
+          ) : report.reportType === "FOUND" && report.status === "OPEN" ? (
+            <Link to={`/reports/${report.id}/claim`} className="ll-btn ll-btn--primary ll-btn--sm">
+              Claim This Item
+            </Link>
           ) : null}
         </CardHeader>
 

@@ -2,9 +2,12 @@ import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { ProtectedRoute } from "./components/auth/ProtectedRoute.js";
 import { AppShell } from "./components/layout/AppShell.js";
 import { AuthProvider } from "./context/AuthContext.js";
+import { ClaimDetailPage } from "./pages/ClaimDetailPage.js";
+import { ClaimsReceivedPage } from "./pages/ClaimsReceivedPage.js";
 import { CreateReportPage } from "./pages/CreateReportPage.js";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.js";
 import { LoginPage } from "./pages/LoginPage.js";
+import { MyClaimsPage } from "./pages/MyClaimsPage.js";
 import { MyReportsPage } from "./pages/MyReportsPage.js";
 import { OverviewPage } from "./pages/OverviewPage.js";
 import { ProfilePage } from "./pages/ProfilePage.js";
@@ -12,6 +15,7 @@ import { RegisterPage } from "./pages/RegisterPage.js";
 import { ReportDetailPage } from "./pages/ReportDetailPage.js";
 import { ReportsExplorerPage } from "./pages/ReportsExplorerPage.js";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage.js";
+import { SubmitClaimPage } from "./pages/SubmitClaimPage.js";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage.js";
 
 export function AppRoutes() {
@@ -37,6 +41,38 @@ export function AppRoutes() {
           }
         />
         <Route path="/reports/:id" element={<ReportDetailPage />} />
+        <Route
+          path="/reports/:id/claim"
+          element={
+            <ProtectedRoute>
+              <SubmitClaimPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/claims/mine"
+          element={
+            <ProtectedRoute>
+              <MyClaimsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/claims/received"
+          element={
+            <ProtectedRoute>
+              <ClaimsReceivedPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/claims/:id"
+          element={
+            <ProtectedRoute>
+              <ClaimDetailPage />
+            </ProtectedRoute>
+          }
+        />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/verify-email" element={<VerifyEmailPage />} />

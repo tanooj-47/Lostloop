@@ -55,8 +55,10 @@ const envSchema = z
     SMTP_PASS: z.string().optional().default(""),
 
     UPLOAD_DIR: z.string().min(1).default("./uploads"),
+    EVIDENCE_UPLOAD_DIR: z.string().min(1).default("./uploads/evidence"),
     MAX_IMAGE_SIZE_BYTES: z.coerce.number().int().min(1024).max(20 * 1024 * 1024).default(5 * 1024 * 1024),
     MAX_IMAGES_PER_REPORT: z.coerce.number().int().min(1).max(10).default(5),
+    MAX_EVIDENCE_FILES_PER_CLAIM: z.coerce.number().int().min(1).max(5).default(3),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === "production" && data.JWT_ACCESS_SECRET === DEV_JWT_SECRET) {

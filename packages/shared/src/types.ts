@@ -135,3 +135,45 @@ export interface PaginatedReports {
     totalPages: number;
   };
 }
+
+export type ClaimStatus = "PENDING" | "APPROVED" | "REJECTED" | "WITHDRAWN";
+
+export interface ClaimEvidenceAttachment {
+  id: string;
+  claimId: string;
+  mimeType: string;
+  fileSize: number;
+  url: string;
+  createdAt: string;
+}
+
+export interface ClaimSummary {
+  id: string;
+  reportId: string;
+  reportTitle: string;
+  reportStatus: ReportStatus;
+  reportLocation: string;
+  linkedLostReportId: string | null;
+  linkedLostReportTitle: string | null;
+  claimantName: string;
+  status: ClaimStatus;
+  reviewerNotes: string | null;
+  submittedAt: string;
+  reviewedAt: string | null;
+  updatedAt: string;
+}
+
+export interface ClaimDetail extends ClaimSummary {
+  description: string;
+  identifyingDetails: string;
+  attachments: ClaimEvidenceAttachment[];
+  isClaimant: boolean;
+  canReview: boolean;
+}
+
+export interface ClaimEvidencePayload {
+  claimId: string;
+  description: string;
+  identifyingDetails: string;
+  attachments: ClaimEvidenceAttachment[];
+}

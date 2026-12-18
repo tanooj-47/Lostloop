@@ -5,7 +5,7 @@
 LostLoop is structured as a modular monorepo with clear service boundaries:
 
 1. **Web Client (`apps/web`)**: React + TypeScript + Vite SPA with a dark-navy brand shell, light workspace surfaces, and reusable UI primitives (`Button`, `Input`, `Card`, `Badge`, `Navbar`, `AppShell`).
-2. **API Gateway (`apps/api`)**: Node.js + Express + TypeScript REST API under `/api/v1`, featuring Zod environment validation, Pino structured logging, Helmet, CORS, centralized error handling, PostgreSQL connection pooling, Redis health checks (`ioredis`), Argon2id + JWT + HttpOnly refresh cookie auth, and `LocalStorageProvider` for validated report images (`item_reports`, `report_images`).
+2. **API Gateway (`apps/api`)**: Node.js + Express + TypeScript REST API under `/api/v1`, featuring Zod environment validation, Pino structured logging, Helmet, CORS, centralized error handling, PostgreSQL connection pooling, Redis health checks (`ioredis`), Argon2id + JWT + HttpOnly refresh cookie auth, `LocalStorageProvider` for report images (`item_reports`, `report_images`), and private evidence storage for ownership verification (`claims`, `claim_evidence_attachments`).
 3. **AI Service (`services/ai`)**: Python + FastAPI service exposing `/health`, structured JSON logging, Pydantic configuration/validation, and abstract embedding service interfaces (`TextEmbedder`, `ImageEmbedder`) for future phases.
 4. **Shared Package (`packages/shared`)**: Shared TypeScript contracts (`HealthReport`, `ApiSuccessResponse`, `ApiErrorResponse`, `BRAND`) consumed by both `apps/api` and `apps/web`.
 5. **Infrastructure (`docker-compose.yml`, `infrastructure/docker/postgres/Dockerfile`)**:

@@ -2,6 +2,7 @@ import { Router } from "express";
 import multer from "multer";
 import type {
   ApiSuccessResponse,
+  ClaimSummary,
   MessageResponse,
   OwnerItemReport,
   PaginatedReports,
@@ -21,6 +22,7 @@ import {
   updateReportStatusSchema,
   uuidParamSchema,
 } from "../../schemas/report.schemas.js";
+import { listReportClaims } from "../../services/claim.service.js";
 import {
   addReportImages,
   createReport,
@@ -130,6 +132,21 @@ export function createReportsRouter(options?: { rateLimitMax?: number }) {
       const payload: ApiSuccessResponse<PublicItemReport | OwnerItemReport> = {
         success: true,
         data: report,
+        ...(req.requestId ? { requestId: req.requestId } : {}),
+      };
+      res.status(200).json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get("/:id/claims", requireAuth, async (req, res, next) => {
+    try {
+      const id = validateUuid(String(req.params.id ?? ""));
+      const claims = await listReportClaims(id, req.auth!);
+      const payload: ApiSuccessResponse<ClaimSummary[]> = {
+        success: true,
+        data: claims,
         ...(req.requestId ? { requestId: req.requestId } : {}),
       };
       res.status(200).json(payload);

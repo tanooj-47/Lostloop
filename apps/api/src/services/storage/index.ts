@@ -3,6 +3,7 @@ import { LocalStorageProvider } from "./local-storage-provider.js";
 import type { StorageProvider } from "./storage-provider.js";
 
 let storageProvider: StorageProvider | null = null;
+let evidenceStorageProvider: StorageProvider | null = null;
 
 export function getStorageProvider(): StorageProvider {
   if (!storageProvider) {
@@ -14,4 +15,16 @@ export function getStorageProvider(): StorageProvider {
 
 export function setStorageProvider(custom: StorageProvider | null): void {
   storageProvider = custom;
+}
+
+export function getEvidenceStorageProvider(): StorageProvider {
+  if (!evidenceStorageProvider) {
+    const env = getEnv();
+    evidenceStorageProvider = new LocalStorageProvider(env.EVIDENCE_UPLOAD_DIR);
+  }
+  return evidenceStorageProvider;
+}
+
+export function setEvidenceStorageProvider(custom: StorageProvider | null): void {
+  evidenceStorageProvider = custom;
 }
