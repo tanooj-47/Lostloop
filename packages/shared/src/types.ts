@@ -44,3 +44,29 @@ export interface HealthReport {
     redis: DependencyCheck;
   };
 }
+
+export type UserRole = "USER" | "MODERATOR" | "ADMIN";
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  fullName: string;
+  avatarUrl: string | null;
+  role: UserRole;
+  emailVerified: boolean;
+  emailVerifiedAt: string | null;
+  isActive: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuthSessionData {
+  accessToken: string;
+  expiresInSeconds: number;
+  user: UserProfile;
+}
+
+export interface MessageResponse {
+  message: string;
+}

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import type { ApiSuccessResponse, HealthReport } from "@lostloop/shared";
 import { Badge, type BadgeTone } from "../components/ui/Badge.js";
 import { Button } from "../components/ui/Button.js";
 import { Card, CardDescription, CardHeader, CardTitle } from "../components/ui/Card.js";
 import { Input } from "../components/ui/Input.js";
-import type { NavSection } from "../components/layout/Navbar.js";
-
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4000/api/v1";
+import { useAuth } from "../context/AuthContext.js";
+import { API_BASE_URL } from "../lib/api-client.js";
 
 interface HealthState {
   loading: boolean;
@@ -14,12 +14,8 @@ interface HealthState {
   error: string | null;
 }
 
-export interface OverviewPageProps {
-  activeSection: NavSection;
-  onNavigate: (section: NavSection) => void;
-}
-
-export function OverviewPage({ activeSection, onNavigate }: OverviewPageProps) {
+export function OverviewPage() {
+  const { isAuthenticated, user } = useAuth();
   const [health, setHealth] = useState<HealthState>({
     loading: true,
     report: null,
@@ -60,52 +56,38 @@ export function OverviewPage({ activeSection, onNavigate }: OverviewPageProps) {
   return (
     <>
       <section className="ll-hero" aria-label="LostLoop platform overview">
-        <span className="ll-hero-eyebrow">Phase 1 Foundation · Workspace Ready</span>
+        <span className="ll-hero-eyebrow">
+          {isAuthenticated && user
+            ? `Signed in as ${user.fullName} · ${user.role}`
+            : "Phase 2 · Authentication & Accounts Ready"}
+        </span>
         <h1 className="ll-hero-title">Find what was lost. Return what was found.</h1>
         <p className="ll-hero-subtitle">
           LostLoop is an AI-assisted lost-and-found platform combining geospatial search with
-          multimodal vector matching. This workspace establishes the core application shell,
-          validated API gateway, PostgreSQL + pgvector + PostGIS database, Redis queue backend, and
-          FastAPI AI service foundation.
+          multimodal vector matching. Sign in or create a verified account to manage your profile
+          and prepare for item reporting in upcoming phases.
         </p>
         <div className="ll-hero-actions">
           <Button variant="primary" onClick={() => void fetchHealth()} disabled={health.loading}>
             {health.loading ? "Checking System..." : "Refresh System Health"}
           </Button>
-          <Button variant="navy" onClick={() => onNavigate("architecture")}>
-            View Architecture
-          </Button>
+          {isAuthenticated ? (
+            <Link to="/profile" className="ll-btn ll-btn--navy ll-btn--md">
+              Manage Profile
+            </Link>
+          ) : (
+            <Link to="/register" className="ll-btn ll-btn--navy ll-btn--md">
+              Create Account
+            </Link>
+          )}
         </div>
       </section>
-
-      {activeSection === "reports" || activeSection === "matches" ? (
-        <Card className="ll-col-12" style={{ marginBottom: 20 }}>
-          <CardHeader>
-            <div>
-              <CardTitle>
-                {activeSection === "reports"
-                  ? "Lost & Found Reports (Planned for Phase 2)"
-                  : "AI Vector Matching (Planned for Phase 3+)"}
-              </CardTitle>
-              <CardDescription>
-                This module is intentionally not enabled in Phase 1. No placeholder data is shown.
-              </CardDescription>
-            </div>
-            <Badge tone="neutral">Phase 2+</Badge>
-          </CardHeader>
-          <div>
-            <Button variant="secondary" size="sm" onClick={() => onNavigate("overview")}>
-              Return to Overview
-            </Button>
-          </div>
-        </Card>
-      ) : null}
 
       <div className="ll-grid">
         <Card className="ll-col-7">
           <CardHeader>
             <div>
-              <CardTitle>Backend &amp; Database Connectivity</CardTitle>
+              <CardTitle>Backend &amp; Infrastructure Connectivity</CardTitle>
               <CardDescription>
                 Live probe against <span className="ll-mono">{API_BASE_URL}/health</span>
               </CardDescription>
@@ -165,17 +147,17 @@ export function OverviewPage({ activeSection, onNavigate }: OverviewPageProps) {
         <Card className="ll-col-5">
           <CardHeader>
             <div>
-              <CardTitle>Design System Controls</CardTitle>
+              <CardTitle>Item Workflows (Phase 3+)</CardTitle>
               <CardDescription>
-                Reusable Phase 1 form and action primitives ready for upcoming workflows.
+                Lost &amp; found reporting and AI vector matching launch in upcoming phases.
               </CardDescription>
             </div>
-            <Badge tone="neutral">UI Kit</Badge>
+            <Badge tone="neutral">Planned</Badge>
           </CardHeader>
           <Input
-            label="Quick Lookup (Disabled in Phase 1)"
+            label="Quick Lookup (Available in Phase 3+)"
             placeholder="Search lost or found reports..."
-            hint="Report ingestion and search launch in Phase 2."
+            hint="Account registration and verification are active now."
             disabled
           />
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
@@ -186,48 +168,6 @@ export function OverviewPage({ activeSection, onNavigate }: OverviewPageProps) {
               Report Found Item
             </Button>
           </div>
-        </Card>
-
-        <Card className="ll-col-4">
-          <CardHeader>
-            <div>
-              <CardTitle>API Gateway</CardTitle>
-              <CardDescription>Node.js · Express · TypeScript</CardDescription>
-            </div>
-            <Badge tone="ok">Phase 1</Badge>
-          </CardHeader>
-          <p className="ll-card-description">
-            Versioned <span className="ll-mono">/api/v1</span> routing, Zod env validation, Pino
-            structured request logging, Helmet, CORS, and graceful shutdown.
-          </p>
-        </Card>
-
-        <Card className="ll-col-4">
-          <CardHeader>
-            <div>
-              <CardTitle>Data &amp; Queue Layer</CardTitle>
-              <CardDescription>PostgreSQL 16 · pgvector · PostGIS · Redis</CardDescription>
-            </div>
-            <Badge tone="ok">Phase 1</Badge>
-          </CardHeader>
-          <p className="ll-card-description">
-            Reproducible Docker Compose stack with version-controlled SQL migrations and pooled
-            database health checks.
-          </p>
-        </Card>
-
-        <Card className="ll-col-4">
-          <CardHeader>
-            <div>
-              <CardTitle>AI Service</CardTitle>
-              <CardDescription>Python · FastAPI · Pydantic</CardDescription>
-            </div>
-            <Badge tone="ok">Phase 1</Badge>
-          </CardHeader>
-          <p className="ll-card-description">
-            Independent FastAPI service with <span className="ll-mono">/health</span>, structured
-            JSON logging, and modular text/image embedding interfaces.
-          </p>
         </Card>
       </div>
     </>

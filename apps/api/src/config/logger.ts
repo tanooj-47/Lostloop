@@ -8,7 +8,13 @@ export function createLogger() {
     name: "lostloop-api",
     level: env.NODE_ENV === "test" ? "silent" : env.LOG_LEVEL,
     redact: {
-      paths: ["req.headers.authorization", "req.headers.cookie"],
+      paths: [
+        "req.headers.authorization",
+        "req.headers.cookie",
+        "req.body.password",
+        "req.body.newPassword",
+        "req.body.currentPassword",
+      ],
       censor: "[REDACTED]",
     },
   });

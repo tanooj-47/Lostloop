@@ -1,39 +1,25 @@
 import { useState } from "react";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { BRAND } from "@lostloop/shared";
+import { useAuth } from "../../context/AuthContext.js";
 
-export type NavSection = "overview" | "reports" | "matches" | "architecture";
-
-export interface NavbarProps {
-  activeSection: NavSection;
-  onNavigate: (section: NavSection) => void;
-}
-
-const NAV_ITEMS: ReadonlyArray<{ id: NavSection; label: string }> = [
-  { id: "overview", label: "Overview" },
-  { id: "reports", label: "Reports" },
-  { id: "matches", label: "AI Matches" },
-  { id: "architecture", label: "Architecture" },
-];
-
-export function Navbar({ activeSection, onNavigate }: NavbarProps) {
+export function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { isAuthenticated, user, logout } = useAuth();
+  const navigate = useNavigate();
 
-  const handleSelect = (section: NavSection) => {
-    onNavigate(section);
-    setMobileMenuOpen(false);
+  const closeMenu = () => setMobileMenuOpen(false);
+
+  const handleLogout = async () => {
+    closeMenu();
+    await logout();
+    navigate("/login");
   };
 
   return (
     <header className="ll-navbar">
       <div className="ll-container ll-navbar-inner">
-        <a
-          href="#overview"
-          className="ll-brand"
-          onClick={(e) => {
-            e.preventDefault();
-            handleSelect("overview");
-          }}
-        >
+        <Link to="/" className="ll-brand" onClick={closeMenu}>
           <span className="ll-brand-mark" aria-hidden="true">
             LL
           </span>
@@ -41,7 +27,7 @@ export function Navbar({ activeSection, onNavigate }: NavbarProps) {
             <span className="ll-brand-name">{BRAND.name}</span>
             <span className="ll-brand-tagline">{BRAND.tagline}</span>
           </span>
-        </a>
+        </Link>
 
         <button
           type="button"
@@ -58,19 +44,54 @@ export function Navbar({ activeSection, onNavigate }: NavbarProps) {
           aria-label="Primary"
           className={`ll-nav-links ${mobileMenuOpen ? "ll-nav-links--open" : ""}`.trim()}
         >
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleSelect(item.id)}
-              className={`ll-nav-link ${
-                activeSection === item.id ? "ll-nav-link--active" : ""
-              }`.trim()}
-              aria-current={activeSection === item.id ? "page" : undefined}
-            >
-              {item.label}
-            </button>
-          ))}
+          <NavLink
+            to="/"
+            end
+            onClick={closeMenu}
+            className={({ isActive }) =>
+              `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+            }
+          >
+            Overview
+          </NavLink>
+
+          {isAuthenticated && user ? (
+            <>
+              <NavLink
+                to="/profile"
+                onClick={closeMenu}
+                className={({ isActive }) =>
+                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+                }
+              >
+                Profile ({user.fullName})
+              </NavLink>
+              <button type="button" onClick={() => void handleLogout()} className="ll-nav-link">
+                Sign Out
+              </button>
+            </>
+          ) : (
+            <>
+              <NavLink
+                to="/login"
+                onClick={closeMenu}
+                className={({ isActive }) =>
+                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+                }
+              >
+                Sign In
+              </NavLink>
+              <NavLink
+                to="/register"
+                onClick={closeMenu}
+                className={({ isActive }) =>
+                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+                }
+              >
+                Create Account
+              </NavLink>
+            </>
+          )}
         </nav>
       </div>
     </header>

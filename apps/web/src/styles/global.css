@@ -446,6 +446,71 @@ input {
   font-size: 12.5px;
 }
 
+/* Auth & Form Containers */
+.ll-auth-wrap {
+  max-width: 480px;
+  margin: 12px auto 0;
+}
+
+.ll-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ll-alert {
+  padding: 12px 14px;
+  border-radius: var(--ll-radius-sm);
+  font-size: 13.5px;
+  border: 1px solid transparent;
+}
+
+.ll-alert--error {
+  background-color: var(--ll-status-err-bg);
+  color: var(--ll-status-err-text);
+  border-color: var(--ll-status-err-border);
+}
+
+.ll-alert--ok {
+  background-color: var(--ll-status-ok-bg);
+  color: var(--ll-status-ok-text);
+  border-color: var(--ll-status-ok-border);
+}
+
+.ll-auth-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  color: var(--ll-text-secondary);
+}
+
+.ll-link {
+  color: var(--ll-accent-primary);
+  font-weight: 500;
+}
+
+.ll-link:hover {
+  text-decoration: underline;
+}
+
+.ll-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid var(--ll-border-subtle);
+  background-color: var(--ll-navy-800);
+  color: var(--ll-text-inverse);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 18px;
+}
+
 @media (max-width: 900px) {
   .ll-col-7,
   .ll-col-5,

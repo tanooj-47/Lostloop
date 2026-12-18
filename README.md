@@ -4,7 +4,7 @@
 
 LostLoop is an AI-powered lost-and-found platform designed to help people report lost and found items and identify potential matches using semantic vector search and geospatial filtering.
 
-> **Current Status:** Phase 1 — Foundation and Repository Setup
+> **Current Status:** Phase 2 — Authentication and User Management
 
 ## Repository Structure
 
@@ -53,13 +53,15 @@ On Windows PowerShell:
 Copy-Item .env.example .env
 ```
 
-### 2. Start Infrastructure (PostgreSQL + Redis)
+### 2. Start Infrastructure (PostgreSQL + Redis + Mailpit)
 
-Start PostgreSQL (with `pgvector` and `postgis`) and Redis:
+Start PostgreSQL (with `pgvector` and `postgis`), Redis, and Mailpit (local SMTP + Web UI for inspecting verification and password-reset emails):
 
 ```bash
 docker compose up -d
 ```
+
+Mailpit Web UI is available at `http://localhost:8025` (SMTP on `localhost:1025`).
 
 To check container health:
 
@@ -149,9 +151,11 @@ Run Python AI service tests (inside `services/ai` with `.venv` active):
 pytest
 ```
 
-## Phase 1 Scope Boundary
+## Phase 2 Scope & Documentation
 
-Phase 1 establishes the foundational architecture, tooling, health checks, and local infrastructure only. Authentication, report CRUD, image uploads, AI embeddings, vector matching, claims, and notifications are deferred to subsequent phases.
+- Authentication & User Management API specification: [docs/api-auth.md](docs/api-auth.md)
+- Phase 1 Architecture overview: [docs/architecture.md](docs/architecture.md)
+- Lost/found item reporting, image uploads, AI embeddings, and vector matching are deferred to Phase 3+.
 
 ## Troubleshooting
 

@@ -1,17 +1,11 @@
 import type { ReactNode } from "react";
 import { BRAND } from "@lostloop/shared";
-import { Navbar, type NavSection } from "./Navbar.js";
+import { Navbar } from "./Navbar.js";
 
-export interface AppShellProps {
-  activeSection: NavSection;
-  onNavigate: (section: NavSection) => void;
-  children: ReactNode;
-}
-
-export function AppShell({ activeSection, onNavigate, children }: AppShellProps) {
+export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="ll-shell">
-      <Navbar activeSection={activeSection} onNavigate={onNavigate} />
+      <Navbar />
       <main className="ll-main">
         <div className="ll-container">{children}</div>
       </main>
@@ -20,7 +14,7 @@ export function AppShell({ activeSection, onNavigate, children }: AppShellProps)
           <span>
             <strong>{BRAND.name}</strong> — {BRAND.tagline}
           </span>
-          <span className="ll-mono">Phase 1 · Foundation</span>
+          <span className="ll-mono">Phase 2 · Auth &amp; Accounts</span>
         </div>
       </footer>
     </div>
