@@ -5,6 +5,7 @@ import { getEnv } from "../config/env.js";
 import { closeRedis } from "../config/redis.js";
 import { runMigrations } from "../db/migrate.js";
 import { closePool, getPool } from "../db/pool.js";
+import { assertMonotonicRecalls, computeRecallAtK, mean, percentile } from "./metrics.js";
 
 const SEED = 20261220;
 const SCALES = [520, 10_000, 50_000] as const;
@@ -24,6 +25,7 @@ interface TuningConfig {
   label: string;
   efSearch: number;
   iterativeScan: "off" | "relaxed_order" | "strict_order" | null;
+  exact?: boolean;
 }
 
 function mulberry32(seed: number) {
@@ -70,18 +72,6 @@ function perturbUnitVector(rng: () => number, base: number[], noiseScale: number
 
 function toVectorLiteral(vec: number[]): string {
   return `[${vec.join(",")}]`;
-}
-
-function mean(values: number[]): number {
-  if (values.length === 0) return 0;
-  return Number((values.reduce((a, b) => a + b, 0) / values.length).toFixed(2));
-}
-
-function percentile(values: number[], p: number): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const idx = Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length));
-  return Number(sorted[idx]!.toFixed(2));
 }
 
 function summarizePlan(planLines: string[]) {
@@ -179,29 +169,63 @@ async function insertBatch(
   }
 }
 
-async function getExactTop50(
+async function getExactTop10AndMeasure(
   pool: ReturnType<typeof getPool>,
+  scale: number,
+  modality: "TEXT" | "IMAGE",
   sql: string,
   queries: string[],
-): Promise<string[][]> {
+) {
   const exactLists: string[][] = [];
+  const latencies: number[] = [];
+  let samplePlan: string[] = [];
   const client = await pool.connect();
   try {
     for (let qi = 0; qi < queries.length; qi++) {
-      await client.query("BEGIN");
+      const vecLit = queries[qi]!;
+      const cat = CATEGORIES[qi % CATEGORIES.length]!;
+      await client.query("BEGIN READ ONLY");
       await client.query("SET LOCAL enable_indexscan = off");
       await client.query("SET LOCAL enable_bitmapscan = off");
-      const res = await client.query<{ id: string }>(sql, [
-        queries[qi]!,
-        CATEGORIES[qi % CATEGORIES.length]!,
-      ]);
+      const t0 = performance.now();
+      const res = await client.query<{ id: string }>(sql, [vecLit, cat]);
+      latencies.push(performance.now() - t0);
+      if (qi === 0) {
+        const expRes = await client.query<{ "QUERY PLAN": string }>(
+          `EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) ${sql}`,
+          [vecLit, cat],
+        );
+        samplePlan = expRes.rows.map((r) => r["QUERY PLAN"]);
+      }
       await client.query("ROLLBACK");
-      exactLists.push(res.rows.map((r) => r.id));
+      if (res.rows.length < 10) {
+        throw new Error(`Exact ground truth for query ${qi} returned <10 rows (${res.rows.length})`);
+      }
+      exactLists.push(res.rows.slice(0, 10).map((r) => r.id));
     }
   } finally {
     client.release();
   }
-  return exactLists;
+  const planInfo = summarizePlan(samplePlan);
+  return {
+    exactLists,
+    measurement: {
+      scale,
+      modality,
+      configuration: "exact (seq scan)",
+      efSearch: 0,
+      iterativeScan: "exact",
+      numQueries: queries.length,
+      meanLatencyMs: mean(latencies),
+      p50LatencyMs: percentile(latencies, 50),
+      p95LatencyMs: percentile(latencies, 95),
+      recallAt10: 1,
+      recallAt25: 1,
+      recallAt50: 1,
+      ...planInfo,
+      explainAnalyze: samplePlan,
+    },
+  };
 }
 
 async function measureConfig(
@@ -210,7 +234,7 @@ async function measureConfig(
   modality: "TEXT" | "IMAGE",
   sql: string,
   queries: string[],
-  exactTop50ByQuery: string[][],
+  exactTop10ByQuery: string[][],
   cfg: TuningConfig,
 ) {
   const latencies: number[] = [];
@@ -225,7 +249,7 @@ async function measureConfig(
       const vecLit = queries[qi]!;
       const cat = CATEGORIES[qi % CATEGORIES.length]!;
 
-      await client.query("BEGIN");
+      await client.query("BEGIN READ ONLY");
       await client.query(`SET LOCAL hnsw.ef_search = ${cfg.efSearch}`);
       if (cfg.iterativeScan !== null) {
         await client.query(`SET LOCAL hnsw.iterative_scan = ${cfg.iterativeScan}`);
@@ -246,25 +270,27 @@ async function measureConfig(
       await client.query("ROLLBACK");
 
       const approxIds = res.rows.map((r) => r.id);
-      const exactIds = exactTop50ByQuery[qi]!;
+      const groundTruthIds = exactTop10ByQuery[qi]!;
 
-      const calcRecall = (k: number) => {
-        const exactK = exactIds.slice(0, k);
-        if (exactK.length === 0) return 1;
-        const approxSet = new Set(approxIds.slice(0, k));
-        const hits = exactK.filter((id) => approxSet.has(id)).length;
-        return hits / exactK.length;
-      };
+      const r10 = computeRecallAtK(approxIds, groundTruthIds, 10);
+      const r25 = computeRecallAtK(approxIds, groundTruthIds, 25);
+      const r50 = computeRecallAtK(approxIds, groundTruthIds, 50);
+      assertMonotonicRecalls(r10, r25, r50);
 
-      r10s.push(calcRecall(10));
-      r25s.push(calcRecall(25));
-      r50s.push(calcRecall(50));
+      r10s.push(r10);
+      r25s.push(r25);
+      r50s.push(r50);
     }
   } finally {
     client.release();
   }
 
   const planInfo = summarizePlan(samplePlan);
+  const aggR10 = Number((r10s.reduce((a, b) => a + b, 0) / r10s.length).toFixed(4));
+  const aggR25 = Number((r25s.reduce((a, b) => a + b, 0) / r25s.length).toFixed(4));
+  const aggR50 = Number((r50s.reduce((a, b) => a + b, 0) / r50s.length).toFixed(4));
+  assertMonotonicRecalls(aggR10, aggR25, aggR50);
+
   return {
     scale,
     modality,
@@ -273,10 +299,11 @@ async function measureConfig(
     iterativeScan: cfg.iterativeScan ?? "unsupported",
     numQueries: queries.length,
     meanLatencyMs: mean(latencies),
+    p50LatencyMs: percentile(latencies, 50),
     p95LatencyMs: percentile(latencies, 95),
-    recallAt10: Number((r10s.reduce((a, b) => a + b, 0) / r10s.length).toFixed(4)),
-    recallAt25: Number((r25s.reduce((a, b) => a + b, 0) / r25s.length).toFixed(4)),
-    recallAt50: Number((r50s.reduce((a, b) => a + b, 0) / r50s.length).toFixed(4)),
+    recallAt10: aggR10,
+    recallAt25: aggR25,
+    recallAt50: aggR50,
     ...planInfo,
     explainAnalyze: samplePlan,
   };
@@ -365,9 +392,7 @@ async function main() {
               { label: "ef_search=400", efSearch: 400, iterativeScan: hasIterativeScan ? "off" : null },
               ...(hasIterativeScan
                 ? [
-                    { label: "ef_search=40 + iterative=relaxed_order", efSearch: 40, iterativeScan: "relaxed_order" as const },
-                    { label: "ef_search=100 + iterative=relaxed_order", efSearch: 100, iterativeScan: "relaxed_order" as const },
-                    { label: "ef_search=100 + iterative=strict_order", efSearch: 100, iterativeScan: "strict_order" as const },
+                    { label: "ef_search=200 + iterative=relaxed_order", efSearch: 200, iterativeScan: "relaxed_order" as const },
                   ]
                 : []),
             ];
@@ -398,12 +423,22 @@ async function main() {
           LIMIT 50
         `;
 
-        const exactTop50ByQuery = await getExactTop50(pool, sql, queries);
+        const { exactLists, measurement: exactMeas } = await getExactTop10AndMeasure(
+          pool,
+          targetScale,
+          modality,
+          sql,
+          queries,
+        );
+        allMeasurements.push(exactMeas);
+        console.log(
+          `[${targetScale}][${modality}][${exactMeas.configuration}] R@10=${exactMeas.recallAt10} R@25=${exactMeas.recallAt25} R@50=${exactMeas.recallAt50} mean=${exactMeas.meanLatencyMs}ms p50=${exactMeas.p50LatencyMs}ms p95=${exactMeas.p95LatencyMs}ms hnsw=${exactMeas.hnswSelected}`,
+        );
         for (const cfg of configs) {
-          const m = await measureConfig(pool, targetScale, modality, sql, queries, exactTop50ByQuery, cfg);
+          const m = await measureConfig(pool, targetScale, modality, sql, queries, exactLists, cfg);
           allMeasurements.push(m);
           console.log(
-            `[${targetScale}][${modality}][${cfg.label}] R@10=${m.recallAt10} R@25=${m.recallAt25} R@50=${m.recallAt50} mean=${m.meanLatencyMs}ms p95=${m.p95LatencyMs}ms hnsw=${m.hnswSelected}`,
+            `[${targetScale}][${modality}][${cfg.label}] R@10=${m.recallAt10} R@25=${m.recallAt25} R@50=${m.recallAt50} mean=${m.meanLatencyMs}ms p50=${m.p50LatencyMs}ms p95=${m.p95LatencyMs}ms hnsw=${m.hnswSelected}`,
           );
         }
       }

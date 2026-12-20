@@ -108,6 +108,7 @@ async def evaluate_manifest(manifest_path: Path) -> dict[str, Any]:
 
     modes = ("image_only", "text_only", "hybrid_v1")
     metrics: dict[str, dict[str, Any]] = {}
+    by_category: dict[str, dict[str, float]] = {}
     failure_cases: list[dict[str, Any]] = []
 
     for mode in modes:
@@ -170,10 +171,21 @@ async def evaluate_manifest(manifest_path: Path) -> dict[str, Any]:
             r_at_3 += hits_3 / len(rel)
             r_at_5 += hits_5 / len(rel)
 
+            rr = 0.0
             for idx, cid in enumerate(ranked, start=1):
                 if cid in rel:
-                    mrr += 1.0 / idx
+                    rr = 1.0 / idx
+                    mrr += rr
                     break
+
+            if mode == "image_only":
+                cat_key = str(q.get("category", "OTHER"))
+                bucket = by_category.setdefault(
+                    cat_key, {"queries": 0.0, "recall_at_5_sum": 0.0, "mrr_sum": 0.0}
+                )
+                bucket["queries"] += 1.0
+                bucket["recall_at_5_sum"] += hits_5 / len(rel)
+                bucket["mrr_sum"] += rr
 
         metrics[mode] = {
             "precision_at_1": round(p_at_1 / n, 4),
@@ -184,12 +196,22 @@ async def evaluate_manifest(manifest_path: Path) -> dict[str, Any]:
             "mrr": round(mrr / n, 4),
         }
 
+    category_summary = {
+        cat: {
+            "queries": int(b["queries"]),
+            "image_only_recall_at_5": round(b["recall_at_5_sum"] / b["queries"], 4),
+            "image_only_mrr": round(b["mrr_sum"] / b["queries"], 4),
+        }
+        for cat, b in by_category.items()
+    }
+
     return {
         "dataset_name": manifest.get("dataset_name", "custom_real_photos"),
         "license": manifest.get("license", "unspecified"),
         "num_queries": len(queries),
         "num_candidates": len(candidates),
         "metrics": metrics,
+        "by_category": category_summary,
         "failure_cases": failure_cases,
     }
 

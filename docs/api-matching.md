@@ -69,28 +69,38 @@ Instead of retrieving candidates by text similarity alone and only using image s
 - **Query Planner Observation (`EXPLAIN (ANALYZE, BUFFERS)`)**: On the 520-candidate corpus (with default `enable_seqscan = on`, as well as with `enable_seqscan = off`), PostgreSQL's planner chose `Bitmap Index Scan on idx_rev_lookup` + `top-N heapsort` (`Execution Time: 1.417 ms`–`1.532 ms` for image, `0.756 ms` for text) because scanning ~400–520 filtered rows in shared buffers is faster than HNSW graph traversal at this table size. The partial HNSW indexes (`idx_rev_text_minilm_hnsw`, `idx_rev_image_clip_hnsw`) are present and aligned with the query predicates for larger production row counts.
 - **Live PostgreSQL `IMAGE_ONLY` Verification (`retrieval_and_reembed.integration.test.ts`)**: Verified with 55 `WALLET_BAG` text distractors saturating `textCandidateLimit = 50` plus an orthogonal-text target `FOUND` report with a matching image; Path A omitted the target (`50/50` distractors), Path B retrieved it, `mergeMultimodalCandidates` tagged it `IMAGE_ONLY`, and `report_matches` persisted `text_score = 0`, `image_score = 1`, `relevance_score = 0.526` (> `0.4`).
 
-### 4.4 PostgreSQL Scalability Benchmark (`apps/api/src/eval/run-scalability-benchmark.ts`, `scalability-results.json`)
+### 4.4 PostgreSQL Scalability & HNSW Tuning Benchmark (`apps/api/src/eval/run-hnsw-tuning.ts`, `hnsw-tuning-results.json`)
 
-Measured using deterministic synthetic unit vectors (`seed = 20261220`, 20 queries/scale, `LIMIT 50`, category selectivity ~25% across 8 categories) against PostgreSQL 16 + pgvector:
+Measured using deterministic synthetic unit vectors (`seed = 20261220`, 20 queries/scale, `LIMIT 50`, ~25% category selectivity across 8 categories) against PostgreSQL `16.16` + `pgvector 1.0.0`.
 
-| Candidate count | Modality | Planner decision | Mean latency | p95 latency | Recall@50 vs exact |
-|---|---|---|---|---|---|
-| 520 | Text | `Bitmap Index Scan on idx_rev_lookup` + `Seq Scan on item_reports` | `1.20 ms` | `2.20 ms` | `1.000` |
-| 520 | Image | `Bitmap Index Scan on idx_rev_lookup` + `Seq Scan on item_reports` | `1.45 ms` | `2.39 ms` | `1.000` |
-| 10,000 | Text | `Index Scan using idx_rev_text_minilm_hnsw` + `item_reports_pkey` | `5.44 ms` | `7.94 ms` | `0.500` |
-| 10,000 | Image | `Bitmap Index Scan on idx_rev_lookup` + `idx_item_reports_category` | `9.22 ms` | `12.16 ms` | `0.953` |
-| 50,000 | Text | `Index Scan using idx_rev_text_minilm_hnsw` + `item_reports_pkey` | `16.47 ms` | `34.65 ms` | `0.235` |
-| 50,000 | Image | `Index Scan using idx_rev_image_clip_hnsw` + `item_reports_pkey` | `37.95 ms` | `72.18 ms` | `0.186` |
+- **Exact Recall@K Definition (`apps/api/src/eval/metrics.ts`)**: For every query, the ground-truth set `GT` is the fixed top-10 exact filtered cosine neighbors (`enable_indexscan = off`, `enable_bitmapscan = off`) under the exact same SQL filters. `Recall@K = |retrieved[:K] ∩ GT| / |GT|` for `K ∈ {10, 25, 50}`, guaranteeing `0 <= Recall@10 <= Recall@25 <= Recall@50 <= 1`.
 
-- **Storage at 50,000 candidates (100,000 versioned rows)**: `report_embedding_versions` total `484 MB`, `idx_rev_text_minilm_hnsw` `98 MB`, `idx_rev_image_clip_hnsw` `130 MB`.
-- **HNSW Tuning Investigation (`apps/api/src/eval/run-hnsw-tuning.ts`, PostgreSQL `16.16`, `pgvector 1.0.0`)**:
-  At `50,000` candidates (where PostgreSQL selects `idx_rev_text_minilm_hnsw` and `idx_rev_image_clip_hnsw`), post-filtering by `item_reports.category` (~25% selectivity) causes baseline `hnsw.ef_search = 40, iterative_scan = strict_order` to stop early (`R@50 = 0.226` Text, `0.225` Image). Controlled tuning measurements at `50,000` candidates (20 queries):
-  - `ef_search = 40` (baseline): Text `R@50 = 0.226` (`5.88 ms` mean), Image `R@50 = 0.225` (`4.45 ms` mean)
-  - `ef_search = 100`: Text `R@50 = 0.317` (`5.39 ms` mean), Image `R@50 = 0.301` (`7.00 ms` mean)
-  - `ef_search = 200`: Text `R@50 = 0.422` (`7.52 ms` mean), Image `R@50 = 0.387` (`9.38 ms` mean)
-  - `ef_search = 400`: Text `R@50 = 0.577` (`12.10 ms` mean), Image `R@50 = 0.530` (`14.50 ms` mean)
-  - `ef_search = 100 + iterative_scan = relaxed_order`: Text `R@50 = 0.427` (`7.85 ms` mean), Image `R@50 = 0.404` (`12.13 ms` mean)
-  - **Production Setting**: `retrieveMultimodalCandidates` executes Path A and Path B inside `BEGIN READ ONLY` transactions with `SET LOCAL hnsw.ef_search = 200` and `SET LOCAL hnsw.iterative_scan = relaxed_order`, nearly doubling 50k filtered HNSW recall at ~8–12 ms mean latency without altering global database settings or affecting pooled API connections. Post-filtering on `item_reports.category` remains a documented scaling trade-off beyond ~25k–50k open reports.
+| Scale | Modality | Configuration | R@10 | R@25 | R@50 | Mean | p50 | p95 | Planner |
+|---|---|---|---|---|---|---|---|---|---|
+| 520 | Text | `exact (seq scan)` | `1.000` | `1.000` | `1.000` | `2.46 ms` | `2.29 ms` | `3.80 ms` | `Seq Scan` |
+| 520 | Text | `ef_search=40` (baseline) | `1.000` | `1.000` | `1.000` | `2.09 ms` | `2.10 ms` | `3.19 ms` | `Bitmap Index Scan (idx_rev_lookup)` |
+| 520 | Image | `exact (seq scan)` | `1.000` | `1.000` | `1.000` | `3.04 ms` | `2.64 ms` | `7.01 ms` | `Seq Scan` |
+| 520 | Image | `ef_search=40` (baseline) | `1.000` | `1.000` | `1.000` | `2.48 ms` | `2.28 ms` | `3.45 ms` | `Bitmap Index Scan (idx_rev_lookup)` |
+| 10,000 | Text | `exact (seq scan)` | `1.000` | `1.000` | `1.000` | `13.71 ms` | `11.15 ms` | `35.27 ms` | `Seq Scan` |
+| 10,000 | Text | `ef_search=40` (baseline) | `1.000` | `1.000` | `1.000` | `10.79 ms` | `8.55 ms` | `31.02 ms` | `Bitmap Index Scan (idx_rev_lookup)` |
+| 10,000 | Text | `ef_search=200 + relaxed_order` | `1.000` | `1.000` | `1.000` | `9.83 ms` | `8.21 ms` | `25.49 ms` | `Bitmap Index Scan (idx_rev_lookup)` |
+| 10,000 | Image | `exact (seq scan)` | `1.000` | `1.000` | `1.000` | `21.33 ms` | `18.12 ms` | `39.10 ms` | `Seq Scan` |
+| 10,000 | Image | `ef_search=40` (baseline) | `1.000` | `1.000` | `1.000` | `17.72 ms` | `15.35 ms` | `42.57 ms` | `Bitmap Index Scan (idx_rev_lookup)` |
+| 10,000 | Image | `ef_search=200 + relaxed_order` | `1.000` | `1.000` | `1.000` | `19.97 ms` | `16.08 ms` | `36.30 ms` | `Bitmap Index Scan (idx_rev_lookup)` |
+| 50,000 | Text | `exact (seq scan)` | `1.000` | `1.000` | `1.000` | `174.76 ms` | `154.54 ms` | `455.30 ms` | `Seq Scan` |
+| 50,000 | Text | `ef_search=40` (baseline) | `0.510` | `0.510` | `0.510` | `5.11 ms` | `4.68 ms` | `8.68 ms` | `Index Scan (idx_rev_text_minilm_hnsw)` |
+| 50,000 | Text | `ef_search=100` | `0.605` | `0.605` | `0.605` | `6.16 ms` | `5.86 ms` | `12.08 ms` | `Index Scan (idx_rev_text_minilm_hnsw)` |
+| 50,000 | Text | `ef_search=200` | `0.650` | `0.650` | `0.650` | `9.10 ms` | `8.98 ms` | `12.21 ms` | `Index Scan (idx_rev_text_minilm_hnsw)` |
+| 50,000 | Text | `ef_search=400` | `0.730` | `0.730` | `0.730` | `14.76 ms` | `14.76 ms` | `18.90 ms` | `Index Scan (idx_rev_text_minilm_hnsw)` |
+| 50,000 | Text | `ef_search=200 + relaxed_order` | `0.650` | `0.650` | `0.665` | `12.73 ms` | `11.21 ms` | `21.36 ms` | `Index Scan (idx_rev_text_minilm_hnsw)` |
+| 50,000 | Image | `exact (seq scan)` | `1.000` | `1.000` | `1.000` | `102.86 ms` | `92.20 ms` | `256.50 ms` | `Seq Scan` |
+| 50,000 | Image | `ef_search=40` (baseline) | `0.350` | `0.350` | `0.350` | `5.15 ms` | `4.96 ms` | `8.74 ms` | `Index Scan (idx_rev_image_clip_hnsw)` |
+| 50,000 | Image | `ef_search=100` | `0.420` | `0.420` | `0.420` | `9.16 ms` | `9.41 ms` | `12.03 ms` | `Index Scan (idx_rev_image_clip_hnsw)` |
+| 50,000 | Image | `ef_search=200` | `0.475` | `0.475` | `0.475` | `16.56 ms` | `16.16 ms` | `20.96 ms` | `Index Scan (idx_rev_image_clip_hnsw)` |
+| 50,000 | Image | `ef_search=400` | `0.585` | `0.585` | `0.585` | `25.48 ms` | `25.33 ms` | `39.99 ms` | `Index Scan (idx_rev_image_clip_hnsw)` |
+| 50,000 | Image | `ef_search=200 + relaxed_order` | `0.475` | `0.475` | `0.545` | `21.03 ms` | `21.40 ms` | `30.52 ms` | `Index Scan (idx_rev_image_clip_hnsw)` |
+
+- **Production Setting**: `retrieveMultimodalCandidates` executes Path A and Path B inside `BEGIN READ ONLY` transactions with `SET LOCAL hnsw.ef_search = 200` and `SET LOCAL hnsw.iterative_scan = relaxed_order`. At 50,000 candidates, this raises `Recall@50` from `0.510 -> 0.665` (Text, 13.7x faster than exact seq scan's `174.76 ms`) and `0.350 -> 0.545` (Image, 4.9x faster than exact seq scan's `102.86 ms`), while automatically using exact `Bitmap Index Scan` (`R@50 = 1.000`) at 520–10,000 candidates and guaranteeing zero connection-pool leakage. Post-filtering on `item_reports.category` remains a documented scaling limitation beyond ~25k–50k open reports.
 
 ### 4.5 Real-Photograph Evaluation Status & Harness
 

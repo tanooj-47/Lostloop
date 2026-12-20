@@ -1197,4 +1197,26 @@ describe("Phase 8.1 Multimodal Retrieval & Safe Re-embedding Integration (Postgr
     expect(activeRows.rows).toHaveLength(1);
     expect(activeRows.rows[0]!.status).toBe("READY");
   });
+
+  it("scopes HNSW ef_search and iterative_scan transaction-locally without leaking onto pooled connections", async () => {
+    const pool = getPool();
+    await retrieveMultimodalCandidates({
+      reportId: "00000000-0000-0000-0000-000000000001",
+      reportType: "LOST",
+      category: "OTHER",
+      textVectorText: JSON.stringify(makeUnitVec(384, [1, 2, 3])),
+      textDimensions: 384,
+      textModel: "sentence-transformers/all-MiniLM-L6-v2",
+      textModelVersion: "v1",
+      imageVectorText: JSON.stringify(makeUnitVec(512, [1, 2, 3])),
+      imageDimensions: 512,
+      imageModel: "openai/clip-vit-base-patch32",
+      imageModelVersion: "v1",
+    });
+
+    const efRes = await pool.query<{ "hnsw.ef_search": string }>("SHOW hnsw.ef_search");
+    const iterRes = await pool.query<{ "hnsw.iterative_scan": string }>("SHOW hnsw.iterative_scan");
+    expect(efRes.rows[0]!["hnsw.ef_search"]).toBe("40");
+    expect(iterRes.rows[0]!["hnsw.iterative_scan"]).toBe("strict_order");
+  });
 });
