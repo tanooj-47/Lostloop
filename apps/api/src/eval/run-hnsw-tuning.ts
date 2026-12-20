@@ -169,11 +169,61 @@ async function insertBatch(
   }
 }
 
+function buildPrefilteredSql(
+  modality: "TEXT" | "IMAGE",
+  dims: number,
+  model: string,
+  modelVersion: string,
+  category: string,
+): string {
+  const orderExpr = `(v.vector_data::vector(${dims})) <=> $1::vector(${dims})`;
+  const branch = (catFilter: string) => `
+    SELECT v.report_id AS id, (${orderExpr}) AS dist
+    FROM report_embedding_versions v
+    WHERE v.modality = '${modality}'
+      AND v.is_active = TRUE
+      AND v.status = 'READY'
+      AND v.report_status = 'OPEN'
+      AND v.deleted_at IS NULL
+      AND v.report_type = 'FOUND'
+      AND v.model = '${model}'
+      AND v.model_version = '${modelVersion}'
+      AND ${catFilter}
+    ORDER BY ${orderExpr} ASC
+    LIMIT 50
+  `;
+  if (category !== "OTHER") {
+    return `
+      SELECT id FROM (
+        (${branch(`v.category = '${category}'`)})
+        UNION ALL
+        (${branch(`v.category = 'OTHER'`)})
+      ) combined
+      ORDER BY dist ASC
+      LIMIT 50
+    `;
+  }
+  return `
+    SELECT v.report_id AS id
+    FROM report_embedding_versions v
+    WHERE v.modality = '${modality}'
+      AND v.is_active = TRUE
+      AND v.status = 'READY'
+      AND v.report_status = 'OPEN'
+      AND v.deleted_at IS NULL
+      AND v.report_type = 'FOUND'
+      AND v.model = '${model}'
+      AND v.model_version = '${modelVersion}'
+    ORDER BY ${orderExpr} ASC
+    LIMIT 50
+  `;
+}
+
 async function getExactTop10AndMeasure(
   pool: ReturnType<typeof getPool>,
   scale: number,
   modality: "TEXT" | "IMAGE",
-  sql: string,
+  sqlForCat: (cat: string) => string,
   queries: string[],
 ) {
   const exactLists: string[][] = [];
@@ -184,16 +234,17 @@ async function getExactTop10AndMeasure(
     for (let qi = 0; qi < queries.length; qi++) {
       const vecLit = queries[qi]!;
       const cat = CATEGORIES[qi % CATEGORIES.length]!;
+      const qSql = sqlForCat(cat);
       await client.query("BEGIN READ ONLY");
       await client.query("SET LOCAL enable_indexscan = off");
       await client.query("SET LOCAL enable_bitmapscan = off");
       const t0 = performance.now();
-      const res = await client.query<{ id: string }>(sql, [vecLit, cat]);
+      const res = await client.query<{ id: string }>(qSql, [vecLit]);
       latencies.push(performance.now() - t0);
       if (qi === 0) {
         const expRes = await client.query<{ "QUERY PLAN": string }>(
-          `EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) ${sql}`,
-          [vecLit, cat],
+          `EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) ${qSql}`,
+          [vecLit],
         );
         samplePlan = expRes.rows.map((r) => r["QUERY PLAN"]);
       }
@@ -232,7 +283,7 @@ async function measureConfig(
   pool: ReturnType<typeof getPool>,
   scale: number,
   modality: "TEXT" | "IMAGE",
-  sql: string,
+  sqlForCat: (cat: string) => string,
   queries: string[],
   exactTop10ByQuery: string[][],
   cfg: TuningConfig,
@@ -248,6 +299,7 @@ async function measureConfig(
     for (let qi = 0; qi < queries.length; qi++) {
       const vecLit = queries[qi]!;
       const cat = CATEGORIES[qi % CATEGORIES.length]!;
+      const qSql = sqlForCat(cat);
 
       await client.query("BEGIN READ ONLY");
       await client.query(`SET LOCAL hnsw.ef_search = ${cfg.efSearch}`);
@@ -256,13 +308,13 @@ async function measureConfig(
       }
 
       const t0 = performance.now();
-      const res = await client.query<{ id: string }>(sql, [vecLit, cat]);
+      const res = await client.query<{ id: string }>(qSql, [vecLit]);
       latencies.push(performance.now() - t0);
 
       if (qi === 0) {
         const expRes = await client.query<{ "QUERY PLAN": string }>(
-          `EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) ${sql}`,
-          [vecLit, cat],
+          `EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) ${qSql}`,
+          [vecLit],
         );
         samplePlan = expRes.rows.map((r) => r["QUERY PLAN"]);
       }
@@ -393,6 +445,7 @@ async function main() {
               ...(hasIterativeScan
                 ? [
                     { label: "ef_search=200 + iterative=relaxed_order", efSearch: 200, iterativeScan: "relaxed_order" as const },
+                    { label: "ef_search=400 + iterative=relaxed_order", efSearch: 400, iterativeScan: "relaxed_order" as const },
                   ]
                 : []),
             ];
@@ -404,30 +457,14 @@ async function main() {
         const modelVersion = isText ? "all-MiniLM-L6-v2@v1" : "clip-vit-base-patch32@v1";
         const queries = isText ? textQueryLiterals : imageQueryLiterals;
 
-        const sql = `
-          SELECT r.id
-          FROM item_reports r
-          INNER JOIN report_embedding_versions v
-            ON v.report_id = r.id
-           AND v.modality = '${modality}'
-           AND v.is_active = TRUE
-           AND v.status = 'READY'
-          WHERE r.deleted_at IS NULL
-            AND r.status = 'OPEN'
-            AND r.report_type = 'FOUND'
-            AND v.model = '${model}'
-            AND v.dimensions = ${dims}
-            AND v.model_version = '${modelVersion}'
-            AND (r.category = $2 OR r.category = 'OTHER' OR $2 = 'OTHER')
-          ORDER BY (v.vector_data::vector(${dims})) <=> $1::vector(${dims}) ASC
-          LIMIT 50
-        `;
+        const sqlForCat = (cat: string) =>
+          buildPrefilteredSql(modality, dims, model, modelVersion, cat);
 
         const { exactLists, measurement: exactMeas } = await getExactTop10AndMeasure(
           pool,
           targetScale,
           modality,
-          sql,
+          sqlForCat,
           queries,
         );
         allMeasurements.push(exactMeas);
@@ -435,7 +472,7 @@ async function main() {
           `[${targetScale}][${modality}][${exactMeas.configuration}] R@10=${exactMeas.recallAt10} R@25=${exactMeas.recallAt25} R@50=${exactMeas.recallAt50} mean=${exactMeas.meanLatencyMs}ms p50=${exactMeas.p50LatencyMs}ms p95=${exactMeas.p95LatencyMs}ms hnsw=${exactMeas.hnswSelected}`,
         );
         for (const cfg of configs) {
-          const m = await measureConfig(pool, targetScale, modality, sql, queries, exactLists, cfg);
+          const m = await measureConfig(pool, targetScale, modality, sqlForCat, queries, exactLists, cfg);
           allMeasurements.push(m);
           console.log(
             `[${targetScale}][${modality}][${cfg.label}] R@10=${m.recallAt10} R@25=${m.recallAt25} R@50=${m.recallAt50} mean=${m.meanLatencyMs}ms p50=${m.p50LatencyMs}ms p95=${m.p95LatencyMs}ms hnsw=${m.hnswSelected}`,

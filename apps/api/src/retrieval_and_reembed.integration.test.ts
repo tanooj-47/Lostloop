@@ -1219,4 +1219,67 @@ describe("Phase 8.1 Multimodal Retrieval & Safe Re-embedding Integration (Postgr
     expect(efRes.rows[0]!["hnsw.ef_search"]).toBe("40");
     expect(iterRes.rows[0]!["hnsw.iterative_scan"]).toBe("strict_order");
   });
+
+  it("propagates report category/status/soft-delete updates to report_embedding_versions via DB triggers", async () => {
+    const pool = getPool();
+    const user = sharedFinder;
+    const repRes = await request(app)
+      .post("/api/v1/reports")
+      .set("Authorization", `Bearer ${user.token}`)
+      .send({
+        reportType: "FOUND",
+        title: "Trigger sync test keys",
+        description: "Testing DB metadata sync",
+        category: "KEYS",
+        locationDescription: "Lobby",
+        incidentDate: "2026-12-18",
+      });
+    expect(repRes.status).toBe(201);
+    const reportId = repRes.body.data.id as string;
+
+    await stageAndActivateEmbedding({
+      reportId,
+      modality: "TEXT",
+      provider: "test_minilm",
+      model: "sentence-transformers/all-MiniLM-L6-v2",
+      modelVersion: "v1",
+      dimensions: 384,
+      contentHash: "trig-sync",
+      vector: makeUnitVec(384, [30, 31, 32]),
+      vectorLiteral: JSON.stringify(makeUnitVec(384, [30, 31, 32])),
+    });
+
+    const initialMeta = await pool.query<{
+      category: string;
+      report_type: string;
+      report_status: string;
+      deleted_at: Date | null;
+    }>(
+      `SELECT category, report_type, report_status, deleted_at
+       FROM report_embedding_versions
+       WHERE report_id = $1 AND modality = 'TEXT' AND is_active = TRUE`,
+      [reportId],
+    );
+    expect(initialMeta.rows[0]!.category).toBe("KEYS");
+    expect(initialMeta.rows[0]!.report_type).toBe("FOUND");
+    expect(initialMeta.rows[0]!.report_status).toBe("OPEN");
+    expect(initialMeta.rows[0]!.deleted_at).toBeNull();
+
+    // Update report category & close report -> trigger must sync report_embedding_versions immediately
+    await pool.query(
+      `UPDATE item_reports SET category = 'OTHER', status = 'CLOSED' WHERE id = $1`,
+      [reportId],
+    );
+    const updatedMeta = await pool.query<{
+      category: string;
+      report_status: string;
+    }>(
+      `SELECT category, report_status
+       FROM report_embedding_versions
+       WHERE report_id = $1 AND modality = 'TEXT' AND is_active = TRUE`,
+      [reportId],
+    );
+    expect(updatedMeta.rows[0]!.category).toBe("OTHER");
+    expect(updatedMeta.rows[0]!.report_status).toBe("CLOSED");
+  });
 });

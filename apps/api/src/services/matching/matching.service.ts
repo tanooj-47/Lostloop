@@ -265,7 +265,7 @@ async function runHnswScopedQuery<T extends object>(
   const client = await getPool().connect();
   try {
     await client.query("BEGIN READ ONLY");
-    await client.query("SET LOCAL hnsw.ef_search = 200");
+    await client.query("SET LOCAL hnsw.ef_search = 400");
     await client.query("SET LOCAL hnsw.iterative_scan = relaxed_order");
     const res = await client.query<T>(sql, params);
     await client.query("COMMIT");
@@ -276,6 +276,99 @@ async function runHnswScopedQuery<T extends object>(
   } finally {
     client.release();
   }
+}
+
+const VALID_CATEGORIES = new Set<ReportCategory>([
+  "ELECTRONICS",
+  "DOCUMENTS",
+  "KEYS",
+  "WALLET_BAG",
+  "CLOTHING",
+  "ACCESSORIES",
+  "BOOKS",
+  "OTHER",
+]);
+
+function buildPrefilteredModalityQuery(opts: {
+  modality: "TEXT" | "IMAGE";
+  useHnsw: boolean;
+  dims: number;
+  modelLiteral: string;
+  category: ReportCategory;
+  oppositeType: ReportType;
+}): string {
+  const { modality, useHnsw, dims, modelLiteral, category, oppositeType } = opts;
+  const safeOppositeType: ReportType = oppositeType === "FOUND" ? "FOUND" : "LOST";
+  const orderExpr = useHnsw
+    ? `(v.vector_data::vector(${dims})) <=> $1::vector(${dims})`
+    : "v.vector_data <=> $1::vector";
+  const simCol =
+    modality === "TEXT"
+      ? `GREATEST(0, 1 - (dist)) AS text_similarity, NULL::double precision AS image_similarity`
+      : `NULL::double precision AS text_similarity, GREATEST(0, 1 - (dist)) AS image_similarity`;
+
+  const baseSelect = (catFilter: string, limitIdx: string) => `
+    SELECT
+      r.id, r.report_type, r.category, r.item_brand, r.item_color,
+      r.location_description, r.incident_date, v.content_hash,
+      (${orderExpr}) AS dist,
+      CASE
+        WHEN r.approximate_location IS NOT NULL AND src.approximate_location IS NOT NULL
+        THEN ST_Distance(r.approximate_location, src.approximate_location)
+        ELSE NULL
+      END AS distance_meters
+    FROM report_embedding_versions v
+    INNER JOIN item_reports r ON r.id = v.report_id
+    CROSS JOIN (SELECT approximate_location FROM item_reports WHERE id = $2) src
+    WHERE v.report_id <> $2
+      AND v.modality = '${modality}'
+      AND v.is_active = TRUE
+      AND v.status = 'READY'
+      AND v.report_status = 'OPEN'
+      AND v.deleted_at IS NULL
+      AND v.report_type = '${safeOppositeType}'
+      AND r.deleted_at IS NULL
+      AND r.status = 'OPEN'
+      AND ${
+        useHnsw
+          ? `v.model = '${modelLiteral}' AND v.model_version = $4`
+          : `v.dimensions = $3 AND v.model = $5 AND v.model_version = $6`
+      }
+      AND ${catFilter}
+    ORDER BY ${orderExpr} ASC
+    LIMIT ${limitIdx}
+  `;
+
+  const safeCat = VALID_CATEGORIES.has(category) ? category : "OTHER";
+  const limitIdx = useHnsw ? "$3" : "$7";
+
+  if (useHnsw && safeCat !== "OTHER") {
+    return `
+      SELECT id, report_type, category, item_brand, item_color,
+             location_description, incident_date, content_hash,
+             ${simCol}, distance_meters
+      FROM (
+        (${baseSelect(`v.category = '${safeCat}'`, limitIdx)})
+        UNION ALL
+        (${baseSelect(`v.category = 'OTHER'`, limitIdx)})
+      ) combined
+      ORDER BY dist ASC
+      LIMIT ${limitIdx}
+    `;
+  }
+
+  const fallbackCatFilter = useHnsw
+    ? "TRUE"
+    : `(r.category = $4 OR r.category = 'OTHER' OR $4 = 'OTHER')`;
+
+  return `
+    SELECT id, report_type, category, item_brand, item_color,
+           location_description, incident_date, content_hash,
+           ${simCol}, distance_meters
+    FROM (${baseSelect(fallbackCatFilter, limitIdx)}) single_branch
+    ORDER BY dist ASC
+    LIMIT ${limitIdx}
+  `;
 }
 
 export async function retrieveMultimodalCandidates(params: {
@@ -324,110 +417,54 @@ export async function retrieveMultimodalCandidates(params: {
   if (hasTextVec) {
     const useMiniLmHnsw =
       textDimensions === 384 && textModel === "sentence-transformers/all-MiniLM-L6-v2";
-    const textOrderExpr = useMiniLmHnsw
-      ? "(v.vector_data::vector(384)) <=> $1::vector(384)"
-      : "v.vector_data <=> $1::vector";
-    const textIndexFilter = useMiniLmHnsw
-      ? "v.model = 'sentence-transformers/all-MiniLM-L6-v2' AND v.dimensions = 384 AND v.model_version = $6"
-      : "v.dimensions = $4 AND v.model = $6 AND v.model_version = $7";
+    const textSql = buildPrefilteredModalityQuery({
+      modality: "TEXT",
+      useHnsw: useMiniLmHnsw,
+      dims: 384,
+      modelLiteral: "sentence-transformers/all-MiniLM-L6-v2",
+      category,
+      oppositeType,
+    });
     const textParams = useMiniLmHnsw
-      ? [textVectorText, reportId, oppositeType, category, textLimit, textModelVersion]
+      ? [textVectorText, reportId, textLimit, textModelVersion]
       : [
           textVectorText,
           reportId,
-          oppositeType,
           textDimensions,
           category,
           textModel,
           textModelVersion,
           textLimit,
         ];
-    const categoryParamIdx = useMiniLmHnsw ? "$4" : "$5";
-    const limitParamIdx = useMiniLmHnsw ? "$5" : "$8";
 
-    textCandidates = await runHnswScopedQuery<CandidateRow>(
-      `SELECT
-         r.id, r.report_type, r.category, r.item_brand, r.item_color,
-         r.location_description, r.incident_date, v.content_hash,
-         GREATEST(0, 1 - (${textOrderExpr})) AS text_similarity,
-         NULL::double precision AS image_similarity,
-         CASE
-           WHEN r.approximate_location IS NOT NULL AND src.approximate_location IS NOT NULL
-           THEN ST_Distance(r.approximate_location, src.approximate_location)
-           ELSE NULL
-         END AS distance_meters
-       FROM item_reports r
-       INNER JOIN report_embedding_versions v
-         ON v.report_id = r.id
-        AND v.modality = 'TEXT'
-        AND v.is_active = TRUE
-        AND v.status = 'READY'
-       CROSS JOIN (SELECT approximate_location FROM item_reports WHERE id = $2) src
-       WHERE r.id <> $2
-         AND r.deleted_at IS NULL
-         AND r.status = 'OPEN'
-         AND r.report_type = $3
-         AND ${textIndexFilter}
-         AND (r.category = ${categoryParamIdx} OR r.category = 'OTHER' OR ${categoryParamIdx} = 'OTHER')
-       ORDER BY ${textOrderExpr} ASC
-       LIMIT ${limitParamIdx}`,
-      textParams,
-    );
+    textCandidates = await runHnswScopedQuery<CandidateRow>(textSql, textParams);
   }
 
   let imageCandidates: CandidateRow[] = [];
   if (hasImageVec) {
     const useClipHnsw =
       imageDimensions === 512 && imageModel === "openai/clip-vit-base-patch32";
-    const imgOrderExpr = useClipHnsw
-      ? "(v.vector_data::vector(512)) <=> $1::vector(512)"
-      : "v.vector_data <=> $1::vector";
-    const imgIndexFilter = useClipHnsw
-      ? "v.model = 'openai/clip-vit-base-patch32' AND v.dimensions = 512 AND v.model_version = $6"
-      : "v.dimensions = $4 AND v.model = $6 AND v.model_version = $7";
+    const imgSql = buildPrefilteredModalityQuery({
+      modality: "IMAGE",
+      useHnsw: useClipHnsw,
+      dims: 512,
+      modelLiteral: "openai/clip-vit-base-patch32",
+      category,
+      oppositeType,
+    });
     const imgParams = useClipHnsw
-      ? [imageVectorText, reportId, oppositeType, category, imageLimit, imageModelVersion]
+      ? [imageVectorText, reportId, imageLimit, imageModelVersion]
       : [
           imageVectorText,
           reportId,
-          oppositeType,
           imageDimensions,
           category,
           imageModel,
           imageModelVersion,
           imageLimit,
         ];
-    const categoryParamIdx = useClipHnsw ? "$4" : "$5";
-    const limitParamIdx = useClipHnsw ? "$5" : "$8";
 
-    imageCandidates = await runHnswScopedQuery<CandidateRow>(
-      `SELECT
-         r.id, r.report_type, r.category, r.item_brand, r.item_color,
-         r.location_description, r.incident_date, v.content_hash,
-         NULL::double precision AS text_similarity,
-         GREATEST(0, 1 - (${imgOrderExpr})) AS image_similarity,
-         CASE
-           WHEN r.approximate_location IS NOT NULL AND src.approximate_location IS NOT NULL
-           THEN ST_Distance(r.approximate_location, src.approximate_location)
-           ELSE NULL
-         END AS distance_meters
-       FROM item_reports r
-       INNER JOIN report_embedding_versions v
-         ON v.report_id = r.id
-        AND v.modality = 'IMAGE'
-        AND v.is_active = TRUE
-        AND v.status = 'READY'
-       CROSS JOIN (SELECT approximate_location FROM item_reports WHERE id = $2) src
-       WHERE r.id <> $2
-         AND r.deleted_at IS NULL
-         AND r.status = 'OPEN'
-         AND r.report_type = $3
-         AND ${imgIndexFilter}
-         AND (r.category = ${categoryParamIdx} OR r.category = 'OTHER' OR ${categoryParamIdx} = 'OTHER')
-       ORDER BY ${imgOrderExpr} ASC
-       LIMIT ${limitParamIdx}`,
-      imgParams,
-    );
+    imageCandidates = await runHnswScopedQuery<CandidateRow>(imgSql, imgParams);
   }
 
   const mergedCandidates = mergeMultimodalCandidates(

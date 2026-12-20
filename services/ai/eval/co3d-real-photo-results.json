@@ -1,0 +1,86 @@
+{
+  "dataset_name": "CO3Dv2 Multi-View Real-Photograph Subset",
+  "license": "CC BY-NC 4.0 (Meta AI CO3Dv2; non-commercial evaluation only)",
+  "num_queries": 40,
+  "num_candidates": 40,
+  "metrics": {
+    "image_only": {
+      "precision_at_1": 0.8,
+      "precision_at_3": 0.3083,
+      "recall_at_1": 0.8,
+      "recall_at_3": 0.925,
+      "recall_at_5": 0.975,
+      "mrr": 0.8732
+    },
+    "text_only": {
+      "precision_at_1": 0.1,
+      "precision_at_3": 0.1,
+      "recall_at_1": 0.1,
+      "recall_at_3": 0.3,
+      "recall_at_5": 0.5,
+      "mrr": 0.2929
+    },
+    "hybrid_v1": {
+      "precision_at_1": 0.825,
+      "precision_at_3": 0.3167,
+      "recall_at_1": 0.825,
+      "recall_at_3": 0.95,
+      "recall_at_5": 0.975,
+      "mrr": 0.8919
+    }
+  },
+  "by_category": {
+    "WALLET_BAG": {
+      "queries": 20,
+      "image_only_recall_at_5": 1.0,
+      "image_only_mrr": 0.8792
+    },
+    "ELECTRONICS": {
+      "queries": 20,
+      "image_only_recall_at_5": 0.95,
+      "image_only_mrr": 0.8671
+    }
+  },
+  "failure_cases": [
+    {
+      "query_id": "co3d_lost_handbag_20_717_1427",
+      "expected_ids": [
+        "co3d_found_handbag_20_717_1427"
+      ],
+      "top_predicted_id": "co3d_found_handbag_20_743_1438",
+      "top_predicted_score": 0.9298
+    },
+    {
+      "query_id": "co3d_lost_handbag_20_718_1366",
+      "expected_ids": [
+        "co3d_found_handbag_20_718_1366"
+      ],
+      "top_predicted_id": "co3d_found_handbag_20_698_1364",
+      "top_predicted_score": 0.9346
+    },
+    {
+      "query_id": "co3d_lost_handbag_28_993_3008",
+      "expected_ids": [
+        "co3d_found_handbag_28_993_3008"
+      ],
+      "top_predicted_id": "co3d_found_handbag_28_956_2782",
+      "top_predicted_score": 0.9171
+    },
+    {
+      "query_id": "co3d_lost_laptop_112_13260_23180",
+      "expected_ids": [
+        "co3d_found_laptop_112_13260_23180"
+      ],
+      "top_predicted_id": "co3d_found_laptop_112_13278_23665",
+      "top_predicted_score": 0.8764
+    },
+    {
+      "query_id": "co3d_lost_laptop_112_13268_23634",
+      "expected_ids": [
+        "co3d_found_laptop_112_13268_23634"
+      ],
+      "top_predicted_id": "co3d_found_laptop_112_13269_22712",
+      "top_predicted_score": 0.8549
+    }
+  ]
+}
