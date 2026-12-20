@@ -738,9 +738,14 @@ export async function requestPasswordReset(rawEmail: string): Promise<void> {
   }
 }
 
+export interface ResetPasswordSyncHooks extends TransactionSyncHooks {
+  onTokenLockAcquired?: (client: PoolClient) => Promise<void>;
+}
+
 export async function resetPassword(input: {
   rawToken: string;
   newPassword: string;
+  _syncHooks?: ResetPasswordSyncHooks;
 }): Promise<void> {
   const pool = getPool();
   const client = await pool.connect();
@@ -771,6 +776,10 @@ export async function resetPassword(input: {
       });
     }
 
+    if (input._syncHooks?.onTokenLockAcquired) {
+      await input._syncHooks.onTokenLockAcquired(client);
+    }
+
     if (tokenRow.consumed_at !== null) {
       throw new AppError("Password reset token has already been used", {
         statusCode: 400,
@@ -786,6 +795,10 @@ export async function resetPassword(input: {
     }
 
     await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [tokenRow.user_id]);
+
+    if (input._syncHooks?.onUserLockAcquired) {
+      await input._syncHooks.onUserLockAcquired(client);
+    }
 
     await client.query(
       "UPDATE users SET password_hash = $1 WHERE id = $2",
@@ -803,6 +816,10 @@ export async function resetPassword(input: {
        WHERE user_id = $1 AND revoked_at IS NULL`,
       [tokenRow.user_id],
     );
+
+    if (input._syncHooks?.onBeforeCommit) {
+      await input._syncHooks.onBeforeCommit(client);
+    }
 
     await client.query("COMMIT");
   } catch (err) {

@@ -402,21 +402,20 @@ describe("Phase 9 Logout & Session Revocation PostgreSQL Concurrency Guarantees"
     await expect(logoutAllSessions("00000000-0000-4000-8000-000000000000")).resolves.toBeUndefined();
   });
 
-  it("Test H: Suspension and password-reset interaction — no bypass, no deadlock, and revoked tokens never resurrect", async () => {
-    const adminId = await createVerifiedAccount(`logout-conc-${RUN_ID}-h-admin@example.com`, "Logout H Admin", "ADMIN");
-    const email = `logout-conc-${RUN_ID}-h-user@example.com`;
-    const userId = await createVerifiedAccount(email, "Logout H User");
+  it("Test H0: Suspension does not resurrect revoked logout tokens after expiry", async () => {
+    const adminId = await createVerifiedAccount(`logout-conc-${RUN_ID}-h0-admin@example.com`, "Logout H0 Admin", "ADMIN");
+    const email = `logout-conc-${RUN_ID}-h0-user@example.com`;
+    const userId = await createVerifiedAccount(email, "Logout H0 User");
 
     const s1 = await loginUser({ email, password: TEST_PASSWORD });
     await logoutSession(s1.refreshToken);
 
-    // Suspend user temporarily, then expire suspension -> revoked token from logout remains unusable
     await updateUserRestriction(
       userId,
       { userId: adminId, role: "ADMIN" },
       {
         action: "SUSPEND",
-        reason: "Test H temp suspension",
+        reason: "Test H0 temp suspension",
         suspendedUntil: new Date(Date.now() + 3600_000).toISOString(),
       },
     );
@@ -427,29 +426,127 @@ describe("Phase 9 Logout & Session Revocation PostgreSQL Concurrency Guarantees"
     await expect(refreshSession({ rawRefreshToken: s1.refreshToken })).rejects.toMatchObject({
       statusCode: 401,
     });
+  });
 
-    // Fresh login after expiry, then password reset revokes all active sessions concurrently with logout
+  it("Test H1: Logout acquires user lock first — resetPassword locks token, blocks on logout PID, then both succeed", async () => {
+    const email = `logout-conc-${RUN_ID}-h1@example.com`;
+    const userId = await createVerifiedAccount(email, "Logout H1 User");
+
+    const s1 = await loginUser({ email, password: TEST_PASSWORD });
     const s2 = await loginUser({ email, password: TEST_PASSWORD });
-    const s3 = await loginUser({ email, password: TEST_PASSWORD });
+
     await requestPasswordReset(email);
     const resetEmail = emailProvider.sent
       .filter((m) => m.to.toLowerCase() === email.toLowerCase() && m.subject.toLowerCase().includes("reset"))
       .pop();
     const resetToken = decodeURIComponent(resetEmail!.text.match(/token=([^\s&]+)/)![1]!);
 
-    // Run logoutSession and resetPassword concurrently -> serialized cleanly with 0 deadlocks
-    await Promise.all([
-      logoutSession(s2.refreshToken),
-      resetPassword({ rawToken: resetToken, newPassword: "NewPassword123!" }),
-    ]);
+    const logoutLocked = createDeferred<number>();
+    const releaseLogout = createDeferred();
+    const resetTokenLocked = createDeferred();
 
-    const active = await getPool().query<{ cnt: string }>(
-      "SELECT COUNT(*)::text AS cnt FROM refresh_sessions WHERE user_id = $1 AND revoked_at IS NULL",
-      [userId],
-    );
-    expect(Number(active.rows[0]!.cnt)).toBe(0);
-    await expect(refreshSession({ rawRefreshToken: s3.refreshToken })).rejects.toMatchObject({
-      statusCode: 401,
-    });
+    try {
+      const logoutPromise = logoutSession(s1.refreshToken, {
+        _syncHooks: {
+          onUserLockAcquired: async (client) => {
+            const pidRes = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+            logoutLocked.resolve(pidRes.rows[0]!.pid);
+            await releaseLogout.promise;
+          },
+        },
+      });
+
+      const logoutPid = await logoutLocked.promise;
+
+      const resetPromise = resetPassword({
+        rawToken: resetToken,
+        newPassword: "NewPasswordH1!",
+        _syncHooks: {
+          onTokenLockAcquired: async () => {
+            resetTokenLocked.resolve();
+          },
+        },
+      });
+
+      await resetTokenLocked.promise;
+      await waitForBlockedByPid(logoutPid);
+
+      releaseLogout.resolve();
+      await Promise.all([logoutPromise, resetPromise]);
+
+      const active = await getPool().query<{ cnt: string }>(
+        "SELECT COUNT(*)::text AS cnt FROM refresh_sessions WHERE user_id = $1 AND revoked_at IS NULL",
+        [userId],
+      );
+      expect(Number(active.rows[0]!.cnt)).toBe(0);
+
+      const tokenRow = await getPool().query<{ consumed_at: Date | null }>(
+        "SELECT consumed_at FROM password_reset_tokens WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1",
+        [userId],
+      );
+      expect(tokenRow.rows[0]?.consumed_at).not.toBeNull();
+
+      await expect(refreshSession({ rawRefreshToken: s1.refreshToken })).rejects.toMatchObject({ statusCode: 401 });
+      await expect(refreshSession({ rawRefreshToken: s2.refreshToken })).rejects.toMatchObject({ statusCode: 401 });
+      await expect(loginUser({ email, password: "NewPasswordH1!" })).resolves.toBeTruthy();
+    } finally {
+      releaseLogout.resolve();
+    }
+  });
+
+  it("Test H2: Password reset acquires user lock first — logout blocks on reset PID, then both succeed", async () => {
+    const email = `logout-conc-${RUN_ID}-h2@example.com`;
+    const userId = await createVerifiedAccount(email, "Logout H2 User");
+
+    const s1 = await loginUser({ email, password: TEST_PASSWORD });
+    const s2 = await loginUser({ email, password: TEST_PASSWORD });
+
+    await requestPasswordReset(email);
+    const resetEmail = emailProvider.sent
+      .filter((m) => m.to.toLowerCase() === email.toLowerCase() && m.subject.toLowerCase().includes("reset"))
+      .pop();
+    const resetToken = decodeURIComponent(resetEmail!.text.match(/token=([^\s&]+)/)![1]!);
+
+    const resetLocked = createDeferred<number>();
+    const releaseReset = createDeferred();
+
+    try {
+      const resetPromise = resetPassword({
+        rawToken: resetToken,
+        newPassword: "NewPasswordH2!",
+        _syncHooks: {
+          onUserLockAcquired: async (client) => {
+            const pidRes = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+            resetLocked.resolve(pidRes.rows[0]!.pid);
+            await releaseReset.promise;
+          },
+        },
+      });
+
+      const resetPid = await resetLocked.promise;
+
+      const logoutPromise = logoutSession(s1.refreshToken);
+      await waitForBlockedByPid(resetPid);
+
+      releaseReset.resolve();
+      await Promise.all([resetPromise, logoutPromise]);
+
+      const active = await getPool().query<{ cnt: string }>(
+        "SELECT COUNT(*)::text AS cnt FROM refresh_sessions WHERE user_id = $1 AND revoked_at IS NULL",
+        [userId],
+      );
+      expect(Number(active.rows[0]!.cnt)).toBe(0);
+
+      await expect(refreshSession({ rawRefreshToken: s1.refreshToken })).rejects.toMatchObject({ statusCode: 401 });
+      await expect(refreshSession({ rawRefreshToken: s2.refreshToken })).rejects.toMatchObject({ statusCode: 401 });
+
+      await expect(loginUser({ email, password: TEST_PASSWORD })).rejects.toMatchObject({
+        code: "INVALID_CREDENTIALS",
+      });
+      const freshLogin = await loginUser({ email, password: "NewPasswordH2!" });
+      expect(freshLogin.accessToken).toBeTruthy();
+    } finally {
+      releaseReset.resolve();
+    }
   });
 });
