@@ -22,6 +22,7 @@ COPY --from=base /app/packages/shared/package.json ./packages/shared/
 COPY --from=base /app/packages/shared/dist ./packages/shared/dist
 COPY --from=base /app/apps/api/package.json ./apps/api/
 COPY --from=base /app/apps/api/dist ./apps/api/dist
+COPY --from=base /app/apps/api/src/db/migrations ./apps/api/dist/db/migrations
 COPY --from=base /app/apps/api/src/db/migrations ./apps/api/src/db/migrations
 COPY --from=base /app/apps/api/node_modules ./apps/api/node_modules
 

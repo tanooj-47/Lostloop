@@ -5,7 +5,8 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-REPO_ROOT_ENV = Path(__file__).resolve().parents[4] / ".env"
+_CONFIG_PARENTS = Path(__file__).resolve().parents
+REPO_ROOT_ENV = _CONFIG_PARENTS[4] / ".env" if len(_CONFIG_PARENTS) > 4 else None
 
 
 class Settings(BaseSettings):
@@ -69,7 +70,7 @@ class Settings(BaseSettings):
     )
 
     model_config = SettingsConfigDict(
-        env_file=(str(REPO_ROOT_ENV), ".env"),
+        env_file=tuple(str(p) for p in (REPO_ROOT_ENV, Path(".env")) if p is not None),
         env_file_encoding="utf-8",
         extra="ignore",
         populate_by_name=True,

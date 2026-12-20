@@ -46,8 +46,8 @@ services:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready')\""]
       interval: 15s
       timeout: 10s
-      retries: 10
-      start_period: 45s
+      retries: 20
+      start_period: 120s
 
   api:
     build:
@@ -67,6 +67,7 @@ services:
       API_PORT: 4000
       TRUST_PROXY: ${TRUST_PROXY:-1}
       RUN_WORKERS_IN_API: "false"
+      ALLOW_HTTP_IN_PROD: ${ALLOW_HTTP_IN_PROD:-false}
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-lostloop}
       REDIS_URL: redis://redis:6379
       AI_SERVICE_URL: http://ai:8000
@@ -75,6 +76,7 @@ services:
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET is required}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
+      AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-20}
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-smtp}
       EMAIL_FROM: ${EMAIL_FROM:?EMAIL_FROM is required}
       SMTP_HOST: ${SMTP_HOST:?SMTP_HOST is required}
@@ -107,6 +109,7 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
+      ALLOW_HTTP_IN_PROD: ${ALLOW_HTTP_IN_PROD:-false}
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-lostloop}
       REDIS_URL: redis://redis:6379
       AI_SERVICE_URL: http://ai:8000

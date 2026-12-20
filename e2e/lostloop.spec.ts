@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 
-const API_URL = "http://localhost:4000/api/v1";
-const MAILPIT_URL = "http://localhost:8025/api/v1";
+const API_URL = process.env.PLAYWRIGHT_API_URL ?? "http://localhost:4000/api/v1";
+const MAILPIT_URL = process.env.MAILPIT_URL ?? "http://localhost:8025/api/v1";
+const PG_CONTAINER = process.env.PG_CONTAINER ?? "lostloop-postgres";
+const PG_USER = process.env.PG_USER ?? "lostloop";
+const PG_DB = process.env.PG_DB ?? "lostloop";
 const PASSWORD = "QaPassword123!";
 const NEW_PASSWORD = "QaPassword456!";
 
@@ -69,12 +72,12 @@ test.describe("LostLoop Full Browser QA E2E", () => {
         "docker",
         [
           "exec",
-          "lostloop-postgres",
+          PG_CONTAINER,
           "psql",
           "-U",
-          "lostloop",
+          PG_USER,
           "-d",
-          "lostloop",
+          PG_DB,
           "-c",
           `DELETE FROM users WHERE email LIKE 'qa-%-${runId}@lostloop-qa.local' OR email LIKE 'qa-ai-%@lostloop-qa.local';`,
         ],
@@ -450,12 +453,12 @@ test.describe("LostLoop Full Browser QA E2E", () => {
         "docker",
         [
           "exec",
-          "lostloop-postgres",
+          PG_CONTAINER,
           "psql",
           "-U",
-          "lostloop",
+          PG_USER,
           "-d",
-          "lostloop",
+          PG_DB,
           "-c",
           `UPDATE users SET role = 'ADMIN' WHERE email = '${adminEmail}';`,
         ],
@@ -545,12 +548,12 @@ test.describe("LostLoop Full Browser QA E2E", () => {
         "docker",
         [
           "exec",
-          "lostloop-postgres",
+          PG_CONTAINER,
           "psql",
           "-U",
-          "lostloop",
+          PG_USER,
           "-d",
-          "lostloop",
+          PG_DB,
           "-c",
           `UPDATE users SET suspended_until = NOW() - INTERVAL '1 minute' WHERE email = '${targetEmail}';`,
         ],
