@@ -12,7 +12,8 @@ import type {
 } from "@lostloop/shared";
 import { getEnv } from "../../config/env.js";
 import { AppError } from "../../errors/app-error.js";
-import { optionalAuth, requireAuth } from "../../middleware/auth.js";
+import { optionalAuth, requireAuth, requireRole } from "../../middleware/auth.js";
+import { requireCsrf } from "../../middleware/csrf.js";
 import { createAuthRateLimiter } from "../../middleware/rate-limit.js";
 import { validateBody } from "../../middleware/validate.js";
 import {
@@ -27,6 +28,7 @@ import { listReportClaims } from "../../services/claim.service.js";
 import {
   listMatchesForReport,
   processReportMatching,
+  reembedOutdatedReports,
 } from "../../services/matching/matching.service.js";
 import {
   addReportImages,
@@ -129,6 +131,27 @@ export function createReportsRouter(options?: { rateLimitMax?: number }) {
       next(err);
     }
   });
+
+  router.post(
+    "/reembed",
+    requireAuth,
+    requireCsrf,
+    requireRole("MODERATOR", "ADMIN"),
+    async (req, res, next) => {
+      try {
+        const rawLimit = Number(req.query.batchSize ?? 25);
+        const batchSize = Number.isFinite(rawLimit) ? rawLimit : 25;
+        const result = await reembedOutdatedReports({ batchSize });
+        res.status(200).json({
+          success: true,
+          data: result,
+          ...(req.requestId ? { requestId: req.requestId } : {}),
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   router.get("/:id", optionalAuth, async (req, res, next) => {
     try {

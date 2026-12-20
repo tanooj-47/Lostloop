@@ -9,6 +9,7 @@ from app.api.routes.embeddings import router as embeddings_router
 from app.api.routes.health import router as health_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.services.embeddings.registry import preload_configured_models
 
 
 @asynccontextmanager
@@ -16,10 +17,14 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     logger = configure_logging(settings.log_level)
     logger.info(
-        "LostLoop AI service starting (environment=%s, version=%s)",
+        "LostLoop AI service starting (environment=%s, version=%s, text_provider=%s, image_provider=%s)",
         settings.environment,
         settings.service_version,
+        settings.text_provider,
+        settings.image_provider,
     )
+    if settings.preload_models:
+        preload_configured_models()
     yield
     logger.info("LostLoop AI service shutting down")
 
@@ -29,7 +34,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="LostLoop AI Service",
         version=settings.service_version,
-        description="AI embedding and matching service foundation for LostLoop",
+        description="AI embedding and matching service for LostLoop",
         lifespan=lifespan,
     )
 

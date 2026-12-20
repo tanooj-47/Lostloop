@@ -47,13 +47,16 @@ interface EmbeddingRow {
   content_hash: string;
   text_provider: string;
   text_model: string;
+  text_model_version: string;
   text_dimensions: number;
   text_embedding_text: string;
   image_provider: string | null;
   image_model: string | null;
+  image_model_version: string | null;
   image_dimensions: number | null;
   image_embedding_text: string | null;
   image_content_hash: string | null;
+  embedding_status: "PENDING" | "READY" | "FAILED";
 }
 
 interface CandidateRow {
@@ -296,15 +299,17 @@ export async function processReportMatching(
   );
   const imageKeys = imagesRes.rows.map((r) => r.storage_key);
   const contentHash = computeContentHash(report, imageKeys);
-  const primaryImage = imagesRes.rows[0] ?? null;
-  const imageHash = primaryImage ? primaryImage.storage_key : null;
+  const imageHash =
+    imageKeys.length > 0
+      ? crypto.createHash("sha256").update(imageKeys.join("|")).digest("hex")
+      : null;
 
   const existingEmbRes = await pool.query<EmbeddingRow>(
-    `SELECT report_id, content_hash, text_provider, text_model, text_dimensions,
+    `SELECT report_id, content_hash, text_provider, text_model, text_model_version, text_dimensions,
             text_embedding::text AS text_embedding_text,
-            image_provider, image_model, image_dimensions,
+            image_provider, image_model, image_model_version, image_dimensions,
             image_embedding::text AS image_embedding_text,
-            image_content_hash
+            image_content_hash, embedding_status
      FROM report_embeddings
      WHERE report_id = $1`,
     [reportId],
@@ -313,20 +318,28 @@ export async function processReportMatching(
 
   let textProvider: string;
   let textModel: string;
+  let textModelVersion: string;
   let textDimensions: number;
   let textVectorText: string;
 
   let imageProvider: string | null = existingEmb?.image_provider ?? null;
   let imageModel: string | null = existingEmb?.image_model ?? null;
+  let imageModelVersion: string | null = existingEmb?.image_model_version ?? null;
   let imageDimensions: number | null = existingEmb?.image_dimensions ?? null;
   let imageVectorText: string | null = existingEmb?.image_embedding_text ?? null;
   let storedImageHash: string | null = existingEmb?.image_content_hash ?? null;
 
   const aiClient = getAiClient();
 
-  if (existingEmb && existingEmb.content_hash === contentHash && !force) {
+  if (
+    existingEmb &&
+    existingEmb.content_hash === contentHash &&
+    existingEmb.embedding_status === "READY" &&
+    !force
+  ) {
     textProvider = existingEmb.text_provider;
     textModel = existingEmb.text_model;
+    textModelVersion = existingEmb.text_model_version;
     textDimensions = existingEmb.text_dimensions;
     textVectorText = existingEmb.text_embedding_text;
   } else {
@@ -339,28 +352,61 @@ export async function processReportMatching(
     });
     textProvider = textResult.provider;
     textModel = textResult.model;
+    textModelVersion = textResult.modelVersion ?? "v1";
     textDimensions = textResult.dimensions;
     textVectorText = toVectorLiteral(textResult.vector);
 
-    if (!primaryImage) {
+    if (imagesRes.rows.length === 0) {
       imageProvider = null;
       imageModel = null;
+      imageModelVersion = null;
       imageDimensions = null;
       imageVectorText = null;
       storedImageHash = null;
     } else if (storedImageHash !== imageHash || force || !imageVectorText) {
       try {
-        const buffer = await getStorageProvider().readImage(primaryImage.storage_key);
-        const imgResult = await aiClient.embedImage(buffer, primaryImage.mime_type);
-        imageProvider = imgResult.provider;
-        imageModel = imgResult.model;
-        imageDimensions = imgResult.dimensions;
-        imageVectorText = toVectorLiteral(imgResult.vector);
-        storedImageHash = imageHash;
+        const imageVectors: number[][] = [];
+        let lastImgProvider: string | null = null;
+        let lastImgModel: string | null = null;
+        let lastImgVersion: string | null = null;
+
+        for (const imgRow of imagesRes.rows) {
+          const buffer = await getStorageProvider().readImage(imgRow.storage_key);
+          const imgResult = await aiClient.embedImage(buffer, imgRow.mime_type);
+          if (
+            imageVectors.length === 0 ||
+            imgResult.vector.length === imageVectors[0]!.length
+          ) {
+            imageVectors.push(imgResult.vector);
+            lastImgProvider = imgResult.provider;
+            lastImgModel = imgResult.model;
+            lastImgVersion = imgResult.modelVersion ?? "v1";
+          }
+        }
+
+        if (imageVectors.length > 0) {
+          const dims = imageVectors[0]!.length;
+          const pooled = new Array<number>(dims).fill(0);
+          for (const vec of imageVectors) {
+            for (let i = 0; i < dims; i++) {
+              pooled[i]! += vec[i]!;
+            }
+          }
+          const norm = Math.sqrt(pooled.reduce((acc, v) => acc + v * v, 0));
+          const normalized = norm > 1e-12 ? pooled.map((v) => v / norm) : pooled;
+
+          imageProvider = lastImgProvider;
+          imageModel = lastImgModel;
+          imageModelVersion = lastImgVersion;
+          imageDimensions = dims;
+          imageVectorText = toVectorLiteral(normalized);
+          storedImageHash = imageHash;
+        }
       } catch (err) {
         logger.warn({ err, reportId }, "Image embedding skipped; continuing with text/metadata");
         imageProvider = null;
         imageModel = null;
+        imageModelVersion = null;
         imageDimensions = null;
         imageVectorText = null;
         storedImageHash = null;
@@ -369,30 +415,36 @@ export async function processReportMatching(
 
     await pool.query(
       `INSERT INTO report_embeddings (
-         report_id, content_hash, text_provider, text_model, text_dimensions, text_embedding,
-         image_provider, image_model, image_dimensions, image_embedding, image_content_hash
+         report_id, content_hash, text_provider, text_model, text_model_version, text_dimensions, text_embedding,
+         image_provider, image_model, image_model_version, image_dimensions, image_embedding, image_content_hash,
+         embedding_status
        )
-       VALUES ($1, $2, $3, $4, $5, $6::vector, $7, $8, $9, $10::vector, $11)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::vector, $8, $9, $10, $11, $12::vector, $13, 'READY')
        ON CONFLICT (report_id) DO UPDATE SET
          content_hash = EXCLUDED.content_hash,
          text_provider = EXCLUDED.text_provider,
          text_model = EXCLUDED.text_model,
+         text_model_version = EXCLUDED.text_model_version,
          text_dimensions = EXCLUDED.text_dimensions,
          text_embedding = EXCLUDED.text_embedding,
          image_provider = EXCLUDED.image_provider,
          image_model = EXCLUDED.image_model,
+         image_model_version = EXCLUDED.image_model_version,
          image_dimensions = EXCLUDED.image_dimensions,
          image_embedding = EXCLUDED.image_embedding,
-         image_content_hash = EXCLUDED.image_content_hash`,
+         image_content_hash = EXCLUDED.image_content_hash,
+         embedding_status = 'READY'`,
       [
         reportId,
         contentHash,
         textProvider,
         textModel,
+        textModelVersion,
         textDimensions,
         textVectorText,
         imageProvider,
         imageModel,
+        imageModelVersion,
         imageDimensions,
         imageVectorText,
         storedImageHash,
@@ -401,18 +453,39 @@ export async function processReportMatching(
   }
 
   const oppositeType: ReportType = report.report_type === "LOST" ? "FOUND" : "LOST";
-  const hasImageVec = Boolean(imageVectorText && imageDimensions);
+  const hasImageVec = Boolean(imageVectorText && imageDimensions && imageModel && imageModelVersion);
+  const useMiniLmHnsw =
+    textDimensions === 384 && textModel === "sentence-transformers/all-MiniLM-L6-v2";
+  const orderExpr = useMiniLmHnsw
+    ? "(re.text_embedding::vector(384)) <=> $1::vector(384)"
+    : "re.text_embedding <=> $1::vector";
+
+  const baseParams: unknown[] = [
+    textVectorText,
+    reportId,
+    oppositeType,
+    textDimensions,
+    report.category,
+    textModel,
+    textModelVersion,
+  ];
+  const queryParams = hasImageVec
+    ? [...baseParams, imageVectorText, imageDimensions, imageModel, imageModelVersion]
+    : baseParams;
 
   const candidatesRes = await pool.query<CandidateRow>(
     `SELECT
        r.id, r.report_type, r.category, r.item_brand, r.item_color,
        r.location_description, r.incident_date, re.content_hash,
-       GREATEST(0, 1 - (re.text_embedding <=> $1::vector)) AS text_similarity,
+       GREATEST(0, 1 - (${orderExpr})) AS text_similarity,
        ${
          hasImageVec
            ? `CASE
-                WHEN re.image_embedding IS NOT NULL AND re.image_dimensions = $7
-                THEN GREATEST(0, 1 - (re.image_embedding <=> $6::vector))
+                WHEN re.image_embedding IS NOT NULL
+                 AND re.image_dimensions = $9
+                 AND re.image_model = $10
+                 AND re.image_model_version = $11
+                THEN GREATEST(0, 1 - (re.image_embedding <=> $8::vector))
                 ELSE NULL
               END`
            : "NULL::double precision"
@@ -429,13 +502,14 @@ export async function processReportMatching(
        AND r.deleted_at IS NULL
        AND r.status = 'OPEN'
        AND r.report_type = $3
+       AND re.embedding_status = 'READY'
        AND re.text_dimensions = $4
+       AND re.text_model = $6
+       AND re.text_model_version = $7
        AND (r.category = $5 OR r.category = 'OTHER' OR $5 = 'OTHER')
-     ORDER BY text_similarity DESC
+     ORDER BY ${orderExpr} ASC
      LIMIT 50`,
-    hasImageVec
-      ? [textVectorText, reportId, oppositeType, textDimensions, report.category, imageVectorText, imageDimensions]
-      : [textVectorText, reportId, oppositeType, textDimensions, report.category],
+    queryParams,
   );
 
   const scored = candidatesRes.rows
@@ -569,6 +643,7 @@ export async function processReportMatching(
              lost_content_hash, found_content_hash
            )
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, 'SUGGESTED', $13, $14)
+           ON CONFLICT (lost_report_id, found_report_id) DO NOTHING
            RETURNING id`,
           [
             item.lostReportId,
@@ -857,4 +932,56 @@ export async function listMatchesForReport(
   const imagesMap = await fetchImagesMap(reportIds);
 
   return rowsRes.rows.map((row) => mapMatchRow(row, actor, imagesMap));
+}
+
+export async function reembedOutdatedReports(options?: {
+  batchSize?: number;
+}): Promise<{ scanned: number; reembedded: number; failed: number }> {
+  const pool = getPool();
+  const batchSize = Math.max(1, Math.min(100, options?.batchSize ?? 25));
+
+  const sample = await getAiClient().embedText({
+    title: "probe",
+    description: "probe",
+    category: "OTHER",
+    itemBrand: null,
+    itemColor: null,
+  });
+  const activeModel = sample.model;
+  const activeVersion = sample.modelVersion ?? "v1";
+
+  const staleRes = await pool.query<{ id: string }>(
+    `SELECT r.id
+     FROM item_reports r
+     LEFT JOIN report_embeddings re ON re.report_id = r.id
+     WHERE r.deleted_at IS NULL
+       AND r.status = 'OPEN'
+       AND (
+         re.id IS NULL
+         OR re.embedding_status <> 'READY'
+         OR re.text_model <> $1
+         OR re.text_model_version <> $2
+       )
+     ORDER BY r.created_at DESC
+     LIMIT $3`,
+    [activeModel, activeVersion, batchSize],
+  );
+
+  let reembedded = 0;
+  let failed = 0;
+  for (const row of staleRes.rows) {
+    try {
+      await processReportMatching(row.id, { force: true });
+      reembedded += 1;
+    } catch (err) {
+      failed += 1;
+      logger.warn({ err, reportId: row.id }, "Resumable re-embedding failed for report");
+    }
+  }
+
+  return {
+    scanned: staleRes.rows.length,
+    reembedded,
+    failed,
+  };
 }

@@ -3,6 +3,7 @@ import { getEnv } from "../config/env.js";
 export interface EmbeddingResult {
   provider: string;
   model: string;
+  modelVersion?: string;
   dimensions: number;
   vector: number[];
 }
@@ -46,7 +47,20 @@ export class HttpAiClient implements AiClient {
       if (!res.ok) {
         throw new Error(`AI text embedding failed with status ${res.status}`);
       }
-      return (await res.json()) as EmbeddingResult;
+      const raw = (await res.json()) as {
+        provider: string;
+        model: string;
+        model_version?: string;
+        dimensions: number;
+        vector: number[];
+      };
+      return {
+        provider: raw.provider,
+        model: raw.model,
+        modelVersion: raw.model_version ?? "v1",
+        dimensions: raw.dimensions,
+        vector: raw.vector,
+      };
     } finally {
       clearTimeout(timeout);
     }
@@ -68,7 +82,20 @@ export class HttpAiClient implements AiClient {
       if (!res.ok) {
         throw new Error(`AI image embedding failed with status ${res.status}`);
       }
-      return (await res.json()) as EmbeddingResult;
+      const raw = (await res.json()) as {
+        provider: string;
+        model: string;
+        model_version?: string;
+        dimensions: number;
+        vector: number[];
+      };
+      return {
+        provider: raw.provider,
+        model: raw.model,
+        modelVersion: raw.model_version ?? "v1",
+        dimensions: raw.dimensions,
+        vector: raw.vector,
+      };
     } finally {
       clearTimeout(timeout);
     }

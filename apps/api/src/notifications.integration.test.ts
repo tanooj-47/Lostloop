@@ -372,7 +372,9 @@ describe("Phase 6 Notifications & Outbox Integration (PostgreSQL)", () => {
     const c1Notifs = await request(app)
       .get("/api/v1/notifications")
       .set("Authorization", `Bearer ${claimant1.accessToken}`);
-    expect(c1Notifs.body.data.items[0].type).toBe("CLAIM_APPROVED");
+    const c1Types = c1Notifs.body.data.items.map((n: { type: string }) => n.type);
+    expect(c1Types).toContain("CLAIM_APPROVED");
+    expect(c1Types).toContain("HANDOVER_REQUIRED");
     expect(JSON.stringify(c1Notifs.body)).not.toContain("PRIVATE_REVIEWER_NOTE_XYZ");
 
     // Claimant 2 received CLAIM_REJECTED in-app, and outbox skips email due to opt-out

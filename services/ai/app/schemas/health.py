@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 class HealthResponse(BaseModel):
     """Health check payload for the AI service."""
 
-    status: Literal["ok"]
+    status: Literal["ok", "degraded"]
     service: str
     version: str
     environment: str

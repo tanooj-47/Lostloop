@@ -1,64 +1,102 @@
+from __future__ import annotations
+
 import io
 import math
-from typing import Sequence
+from abc import ABC, abstractmethod
+from collections.abc import Sequence
 
 from PIL import Image, UnidentifiedImageError
 
-from app.services.embeddings.base import ImageEmbedder
 
-IMAGE_EMBEDDING_DIMENSIONS = 128
+def _l2_normalize(vector: list[float]) -> list[float]:
+    norm = math.sqrt(sum(v * v for v in vector))
+    if norm <= 1e-12:
+        return vector
+    return [v / norm for v in vector]
+
+
+def _validate_and_open_rgb(image_bytes: bytes) -> Image.Image:
+    if not image_bytes:
+        raise ValueError("Image payload is empty")
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as probe:
+            probe.verify()
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            return img.convert("RGB")
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise ValueError(f"Invalid or corrupted image file: {exc}") from exc
+
+
+class ImageEmbedder(ABC):
+    """Abstract interface for image embedding providers."""
+
+    provider_name: str
+    model_name: str
+    model_version: str
+    dimensions: int
+
+    @abstractmethod
+    async def embed_image_bytes(self, image_bytes: bytes) -> Sequence[float]:
+        """Generate a normalized visual embedding vector from raw image bytes."""
+
+
+class ClipImageEmbedder(ImageEmbedder):
+    """Pretrained CLIP visual encoder (default: openai/clip-vit-base-patch32, 512 dims)."""
+
+    def __init__(self, model_name: str, model_version: str) -> None:
+        from transformers import CLIPImageProcessorPil, CLIPVisionModelWithProjection
+
+        self.provider_name = "clip_transformers"
+        self.model_name = model_name
+        self.model_version = model_version
+        self._processor = CLIPImageProcessorPil.from_pretrained(model_name)
+        self._model = CLIPVisionModelWithProjection.from_pretrained(model_name)
+        self._model.eval()
+        self.dimensions = int(self._model.config.projection_dim)
+
+    async def embed_image_bytes(self, image_bytes: bytes) -> Sequence[float]:
+        import torch
+
+        rgb = _validate_and_open_rgb(image_bytes)
+        inputs = self._processor(images=rgb, return_tensors="pt")
+        with torch.no_grad():
+            outputs = self._model(**inputs)
+            embeds = torch.nn.functional.normalize(outputs.image_embeds, p=2, dim=-1)
+        return [float(x) for x in embeds[0].cpu().tolist()]
 
 
 class LocalVisualImageEmbedder(ImageEmbedder):
-    """Lightweight perceptual spatial color & luminance descriptor using Pillow.
+    """Explicit lightweight perceptual spatial color & luminance descriptor fallback (not CLIP)."""
 
-    This does not run a deep neural vision model (e.g. CLIP); it extracts a deterministic
-    128-dimensional L2-normalized color/luminance grid histogram from validated image bytes.
-    """
+    def __init__(self, dimensions: int = 128) -> None:
+        self.provider_name = "local_visual"
+        self.model_name = "lostloop-visual-spatial-hist-v1"
+        self.model_version = "local-hist-v1"
+        self.dimensions = dimensions
 
-    provider_name = "local_visual"
-    model_name = "lostloop-visual-histogram-v1"
-    dimensions = IMAGE_EMBEDDING_DIMENSIONS
-
-    async def embed_image_bytes(self, raw_bytes: bytes) -> Sequence[float]:
-        if not raw_bytes:
-            raise ValueError("Image payload is empty.")
-
-        try:
-            with Image.open(io.BytesIO(raw_bytes)) as img:
-                img.verify()
-            with Image.open(io.BytesIO(raw_bytes)) as img:
-                rgb_img = img.convert("RGB").resize((64, 64))
-        except (UnidentifiedImageError, OSError) as exc:
-            raise ValueError("Invalid or corrupted image file.") from exc
-
-        # 2x2 spatial quadrants x 32 bins (8 bins per R, G, B, Luminance) = 128 dims
+    async def embed_image_bytes(self, image_bytes: bytes) -> Sequence[float]:
+        rgb = _validate_and_open_rgb(image_bytes).resize((64, 64), Image.Resampling.BILINEAR)
         vec = [0.0] * self.dimensions
-        pixels = list(
-            rgb_img.get_flattened_data()
-            if hasattr(rgb_img, "get_flattened_data")
-            else rgb_img.getdata()
-        )
+        cells = [(0, 0), (32, 0), (0, 32), (32, 32)]
 
-        for y in range(64):
-            q_y = 0 if y < 32 else 1
-            for x in range(64):
-                q_x = 0 if x < 32 else 1
-                quadrant = q_y * 2 + q_x
-                offset = quadrant * 32
-                r, g, b = pixels[y * 64 + x]
-                lum = int(0.299 * r + 0.587 * g + 0.114 * b)
+        for cell_idx, (ox, oy) in enumerate(cells):
+            cell_offset = cell_idx * 32
+            crop = rgb.crop((ox, oy, ox + 32, oy + 32))
+            pixels = (
+                list(crop.get_flattened_data())
+                if hasattr(crop, "get_flattened_data")
+                else list(crop.getdata())
+            )
+            count = float(len(pixels) or 1)
+            for r, g, b in pixels:
+                r_bin = min(7, r // 32)
+                g_bin = min(7, g // 32)
+                b_bin = min(7, b // 32)
+                lum = int((0.299 * r + 0.587 * g + 0.114 * b) // 32)
+                lum_bin = min(7, lum)
+                vec[cell_offset + r_bin] += 1.0 / count
+                vec[cell_offset + 8 + g_bin] += 1.0 / count
+                vec[cell_offset + 16 + b_bin] += 1.0 / count
+                vec[cell_offset + 24 + lum_bin] += 1.0 / count
 
-                vec[offset + (r >> 5)] += 1.0
-                vec[offset + 8 + (g >> 5)] += 1.0
-                vec[offset + 16 + (b >> 5)] += 1.0
-                vec[offset + 24 + (lum >> 5)] += 1.0
-
-        norm = math.sqrt(sum(v * v for v in vec))
-        if norm <= 1e-12:
-            return vec
-        return [round(v / norm, 6) for v in vec]
-
-    async def embed_image(self, image_uri: str) -> Sequence[float]:
-        with open(image_uri, "rb") as handle:
-            return await self.embed_image_bytes(handle.read())
+        return _l2_normalize(vec)

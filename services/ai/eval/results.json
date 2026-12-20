@@ -1,0 +1,68 @@
+{
+  "models": {
+    "text_provider": "sentence_transformers",
+    "text_model": "sentence-transformers/all-MiniLM-L6-v2",
+    "text_model_version": "all-MiniLM-L6-v2@v1",
+    "text_dimensions": 384,
+    "image_provider": "clip_transformers",
+    "image_model": "openai/clip-vit-base-patch32",
+    "image_model_version": "clip-vit-base-patch32@v1",
+    "image_dimensions": 512
+  },
+  "held_out_queries": 6,
+  "held_out_candidates": 9,
+  "latency_ms": {
+    "text_mean_ms": 18.51,
+    "image_mean_ms": 96.54
+  },
+  "ablations": {
+    "text_only": {
+      "precision_at_1": 1.0,
+      "precision_at_3": 0.3333,
+      "precision_at_5": 0.2,
+      "recall_at_3": 1.0,
+      "recall_at_5": 1.0,
+      "mrr": 1.0
+    },
+    "image_only": {
+      "precision_at_1": 0.8333,
+      "precision_at_3": 0.2778,
+      "precision_at_5": 0.2,
+      "recall_at_3": 0.8333,
+      "recall_at_5": 1.0,
+      "mrr": 0.8667
+    },
+    "metadata_only": {
+      "precision_at_1": 1.0,
+      "precision_at_3": 0.3333,
+      "precision_at_5": 0.2,
+      "recall_at_3": 1.0,
+      "recall_at_5": 1.0,
+      "mrr": 1.0
+    },
+    "text_plus_image": {
+      "precision_at_1": 1.0,
+      "precision_at_3": 0.3333,
+      "precision_at_5": 0.2,
+      "recall_at_3": 1.0,
+      "recall_at_5": 1.0,
+      "mrr": 1.0
+    },
+    "hybrid_v1_45_20": {
+      "precision_at_1": 1.0,
+      "precision_at_3": 0.3333,
+      "precision_at_5": 0.2,
+      "recall_at_3": 1.0,
+      "recall_at_5": 1.0,
+      "mrr": 1.0
+    },
+    "hybrid_hypothesis_35_35": {
+      "precision_at_1": 1.0,
+      "precision_at_3": 0.3333,
+      "precision_at_5": 0.2,
+      "recall_at_3": 1.0,
+      "recall_at_5": 1.0,
+      "mrr": 1.0
+    }
+  }
+}

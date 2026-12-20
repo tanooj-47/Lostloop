@@ -8,7 +8,7 @@ import { closePool, getPool } from "./db/pool.js";
 import { setAiClient, type AiClient } from "./services/ai-client.js";
 import { setEmailProvider } from "./services/email/index.js";
 import { InMemoryEmailProvider } from "./services/email/memory-email-provider.js";
-import { processReportMatching } from "./services/matching/matching.service.js";
+import { processReportMatching, reembedOutdatedReports } from "./services/matching/matching.service.js";
 
 process.env.NODE_ENV = "test";
 getEnv();
@@ -243,5 +243,103 @@ describe("Phase 5 AI Matching Integration (PostgreSQL + pgvector + PostGIS)", ()
       });
 
     expect(createRes.status).toBe(201);
+  });
+
+  it("isolates incompatible embedding versions, pools multiple images, and supports resumable re-embedding", async () => {
+    setAiClient({
+      async embedText() {
+        return {
+          provider: "sentence_transformers",
+          model: "sentence-transformers/all-MiniLM-L6-v2",
+          modelVersion: "all-MiniLM-L6-v2@v1",
+          dimensions: 384,
+          vector: makeUnitVec(384, [0, 1, 2]),
+        };
+      },
+      async embedImage() {
+        return {
+          provider: "clip_transformers",
+          model: "openai/clip-vit-base-patch32",
+          modelVersion: "clip-vit-base-patch32@v1",
+          dimensions: 512,
+          vector: makeUnitVec(512, [0, 1, 2]),
+        };
+      },
+    });
+
+    const userA = await registerAndLogin(app, "v8-a@lostloop-match.local", "V8 User A");
+    const userB = await registerAndLogin(app, "v8-b@lostloop-match.local", "V8 User B");
+
+    // Ordinary user cannot call /reports/reembed (requires MODERATOR/ADMIN)
+    const unauthReembed = await request(app)
+      .post("/api/v1/reports/reembed")
+      .set("Authorization", `Bearer ${userA}`);
+    expect(unauthReembed.status).toBe(403);
+
+    const foundRes = await request(app)
+      .post("/api/v1/reports")
+      .set("Authorization", `Bearer ${userA}`)
+      .send({
+        reportType: "FOUND",
+        title: "Black leather wallet",
+        description: "Found near library",
+        category: "WALLET_BAG",
+        locationDescription: "Library",
+        incidentDate: "2026-12-16",
+      });
+    const foundId = foundRes.body.data.id as string;
+
+    // Attach 2 valid PNG images to test multi-image pooling
+    const tinyPng = Buffer.from(
+      "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+      "hex",
+    );
+    const imgUpload = await request(app)
+      .post(`/api/v1/reports/${foundId}/images`)
+      .set("Authorization", `Bearer ${userA}`)
+      .attach("images", tinyPng, "a.png")
+      .attach("images", tinyPng, "b.png");
+    expect(imgUpload.status).toBe(201);
+
+    const lostRes = await request(app)
+      .post("/api/v1/reports")
+      .set("Authorization", `Bearer ${userB}`)
+      .send({
+        reportType: "LOST",
+        title: "Black leather wallet",
+        description: "Lost near library",
+        category: "WALLET_BAG",
+        locationDescription: "Library",
+        incidentDate: "2026-12-16",
+      });
+    const lostId = lostRes.body.data.id as string;
+
+    await processReportMatching(foundId);
+
+    // Simulate legacy model version on foundId (same 384 dims, different model_version)
+    await getPool().query(
+      "UPDATE report_embeddings SET text_model_version = 'legacy-v1' WHERE report_id = $1",
+      [foundId],
+    );
+
+    // Incompatible version must NOT match lostId even though dimensions are both 384
+    const incompatibleResult = await processReportMatching(lostId);
+    expect(incompatibleResult.matchesUpserted).toBe(0);
+
+    // Controlled re-embedding upgrades legacy-v1 -> all-MiniLM-L6-v2@v1 and finds the match
+    const reembedRun1 = await reembedOutdatedReports({ batchSize: 10 });
+    expect(reembedRun1.scanned).toBeGreaterThanOrEqual(1);
+    expect(reembedRun1.reembedded).toBeGreaterThanOrEqual(1);
+    expect(reembedRun1.failed).toBe(0);
+
+    // Second re-embedding run is idempotent
+    const reembedRun2 = await reembedOutdatedReports({ batchSize: 10 });
+    expect(reembedRun2.scanned).toBe(0);
+
+    const matchesAfter = await request(app)
+      .get(`/api/v1/reports/${lostId}/matches`)
+      .set("Authorization", `Bearer ${userB}`);
+    expect(matchesAfter.status).toBe(200);
+    expect(matchesAfter.body.data.length).toBe(1);
   });
 });

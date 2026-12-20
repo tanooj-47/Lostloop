@@ -4,7 +4,7 @@
 
 LostLoop is an AI-powered lost-and-found platform designed to help people report lost and found items and identify potential matches using semantic vector search and geospatial filtering.
 
-> **Current Status:** Phase 7 — Item Return & Handover Workflow
+> **Current Status:** Phase 8 — Real AI Models, pgvector Retrieval & Evaluation
 
 ## Repository Structure
 
