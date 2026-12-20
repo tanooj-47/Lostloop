@@ -307,3 +307,171 @@ export interface HandoverItem {
   createdAt: string;
   updatedAt: string;
 }
+
+export type ModerationStatus =
+  | "PENDING_REVIEW"
+  | "APPROVED"
+  | "HIDDEN"
+  | "REJECTED"
+  | "REMOVED";
+
+export type ModerationCaseSource =
+  | "NEW_REPORT"
+  | "USER_FLAG"
+  | "AUTO_FLAG"
+  | "SUSPICIOUS_ACTIVITY";
+
+export type ModerationCaseStatus = "OPEN" | "IN_REVIEW" | "RESOLVED" | "DISMISSED";
+
+export type AlertSeverity = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+
+export type SuspiciousAlertStatus =
+  | "OPEN"
+  | "UNDER_REVIEW"
+  | "RESOLVED"
+  | "DISMISSED";
+
+export interface AdminModerationReportItem {
+  id: string;
+  userId: string;
+  ownerName: string;
+  ownerEmail: string;
+  reportType: ReportType;
+  title: string;
+  description: string;
+  category: ReportCategory;
+  itemBrand: string | null;
+  itemColor: string | null;
+  locationDescription: string;
+  incidentDate: string;
+  status: ReportStatus;
+  moderationStatus: ModerationStatus;
+  moderationReason: string | null;
+  moderatedByUserId: string | null;
+  moderatedAt: string | null;
+  deletedAt: string | null;
+  images: ReportImageInfo[];
+  openFlagsCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ModerationCaseItem {
+  id: string;
+  sourceType: ModerationCaseSource;
+  status: ModerationCaseStatus;
+  priority: AlertSeverity;
+  targetReportId: string | null;
+  targetReportTitle: string | null;
+  targetUserId: string | null;
+  targetUserEmail: string | null;
+  reportedByUserId: string | null;
+  reason: string;
+  details: Record<string, unknown>;
+  resolutionNotes: string | null;
+  resolvedByUserId: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  isActive: boolean;
+  emailVerifiedAt: string | null;
+  suspendedUntil: string | null;
+  suspensionReason: string | null;
+  policyViolationCount: number;
+  reportCount: number;
+  claimCount: number;
+  openAlertsCount: number;
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+
+export interface SuspiciousActivityAlertItem {
+  id: string;
+  ruleCode: string;
+  severity: AlertSeverity;
+  status: SuspiciousAlertStatus;
+  targetUserId: string | null;
+  targetUserEmail: string | null;
+  targetReportId: string | null;
+  targetReportTitle: string | null;
+  title: string;
+  explanation: string;
+  evidence: Record<string, unknown>;
+  investigationNotes: string | null;
+  reviewedByUserId: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminAuditLogItem {
+  id: string;
+  actorUserId: string;
+  actorEmail: string;
+  actorRole: UserRole;
+  action: string;
+  targetType: "REPORT" | "USER" | "MODERATION_CASE" | "SUSPICIOUS_ALERT";
+  targetId: string;
+  reason: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface AdminAnalyticsOverview {
+  dateRange: {
+    from: string | null;
+    to: string | null;
+  };
+  users: {
+    totalRegistered: number;
+    activeLast7d: number;
+    activeLast30d: number;
+    suspendedCount: number;
+  };
+  reports: {
+    totalLost: number;
+    totalFound: number;
+    openCount: number;
+    pendingReturnCount: number;
+    closedCount: number;
+    moderatedHiddenOrRemovedCount: number;
+    flaggedCount: number;
+  };
+  claims: {
+    totalSubmitted: number;
+    pendingCount: number;
+    approvedCount: number;
+    rejectedCount: number;
+    withdrawnCount: number;
+  };
+  reunifications: {
+    resolvedHandoversCount: number;
+    disputedHandoversCount: number;
+  };
+  moderation: {
+    openCasesCount: number;
+    inReviewCasesCount: number;
+    resolvedCasesCount: number;
+    avgResolutionHours: number | null;
+  };
+  alerts: {
+    openAlertsCount: number;
+    bySeverity: Record<AlertSeverity, number>;
+  };
+  distributions: {
+    byCategory: Array<{ category: ReportCategory; count: number }>;
+    byStatus: Array<{ status: ReportStatus; count: number }>;
+    dailyReportTrends: Array<{ date: string; lost: number; found: number }>;
+  };
+  conversion: {
+    reportsWithMatchesCount: number;
+    matchesWithClaimsCount: number;
+  };
+}

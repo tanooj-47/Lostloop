@@ -29,6 +29,7 @@ interface ReportRow {
   location_description: string;
   incident_date: Date | string;
   status: ReportStatus;
+  moderation_status?: string;
   created_at: Date;
   updated_at: Date;
 }
@@ -214,7 +215,10 @@ export async function listPublicReports(filters: {
   limit: number;
 }): Promise<PaginatedReports> {
   const pool = getPool();
-  const conditions: string[] = ["deleted_at IS NULL"];
+  const conditions: string[] = [
+    "deleted_at IS NULL",
+    "moderation_status IN ('APPROVED', 'PENDING_REVIEW')",
+  ];
   const params: unknown[] = [];
 
   if (filters.q) {
@@ -311,7 +315,7 @@ export async function getReportById(
   const res = await pool.query<ReportRow>(
     `SELECT id, user_id, report_type, title, description, category,
             item_brand, item_color, item_identifiers, location_description,
-            incident_date, status, created_at, updated_at
+            incident_date, status, moderation_status, created_at, updated_at
      FROM item_reports
      WHERE id = $1 AND deleted_at IS NULL`,
     [reportId],
@@ -325,12 +329,24 @@ export async function getReportById(
     });
   }
 
-  const imagesMap = await fetchImagesByReportIds([row.id]);
-  const images = imagesMap.get(row.id) ?? [];
-
   const canViewPrivate =
     Boolean(actor) &&
     (row.user_id === actor?.userId || actor?.role === "ADMIN" || actor?.role === "MODERATOR");
+
+  if (
+    !canViewPrivate &&
+    row.moderation_status &&
+    row.moderation_status !== "APPROVED" &&
+    row.moderation_status !== "PENDING_REVIEW"
+  ) {
+    throw new AppError("Report not found", {
+      statusCode: 404,
+      code: "REPORT_NOT_FOUND",
+    });
+  }
+
+  const imagesMap = await fetchImagesByReportIds([row.id]);
+  const images = imagesMap.get(row.id) ?? [];
 
   if (canViewPrivate) {
     return mapOwnerReport(row, images);

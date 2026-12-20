@@ -6,6 +6,7 @@ import { healthRouter } from "./health.routes.js";
 import { createMatchesRouter } from "./matches.routes.js";
 import { createNotificationsRouter } from "./notifications.routes.js";
 import { createReportsRouter } from "./reports.routes.js";
+import { createAdminRouter } from "./admin.routes.js";
 import { usersRouter } from "./users.routes.js";
 
 export function createV1Router(options?: { authRateLimitMax?: number }) {
@@ -19,6 +20,7 @@ export function createV1Router(options?: { authRateLimitMax?: number }) {
   router.use("/handovers", createHandoversRouter());
   router.use("/matches", createMatchesRouter());
   router.use("/notifications", createNotificationsRouter());
+  router.use("/admin", createAdminRouter({ rateLimitMax: options?.authRateLimitMax }));
 
   return router;
 }

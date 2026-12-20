@@ -1,7 +1,8 @@
 import { BrowserRouter, Route, Routes } from "react-router-dom";
-import { ProtectedRoute } from "./components/auth/ProtectedRoute.js";
+import { ProtectedRoute, StaffRoute } from "./components/auth/ProtectedRoute.js";
 import { AppShell } from "./components/layout/AppShell.js";
 import { AuthProvider } from "./context/AuthContext.js";
+import { AdminConsolePage } from "./pages/AdminConsolePage.js";
 import { ClaimDetailPage } from "./pages/ClaimDetailPage.js";
 import { ClaimsReceivedPage } from "./pages/ClaimsReceivedPage.js";
 import { CreateReportPage } from "./pages/CreateReportPage.js";
@@ -121,6 +122,22 @@ export function AppRoutes() {
             <ProtectedRoute>
               <ProfilePage />
             </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/admin"
+          element={
+            <StaffRoute>
+              <AdminConsolePage />
+            </StaffRoute>
+          }
+        />
+        <Route
+          path="/admin/:tab"
+          element={
+            <StaffRoute>
+              <AdminConsolePage />
+            </StaffRoute>
           }
         />
         <Route path="*" element={<NotFoundPage />} />

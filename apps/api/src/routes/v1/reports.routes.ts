@@ -1,5 +1,6 @@
 import { Router } from "express";
 import multer from "multer";
+import { z } from "zod";
 import type {
   ApiSuccessResponse,
   ClaimSummary,
@@ -25,6 +26,7 @@ import {
   uuidParamSchema,
 } from "../../schemas/report.schemas.js";
 import { listReportClaims } from "../../services/claim.service.js";
+import { flagReportForModeration } from "../../services/admin/moderation.service.js";
 import {
   listMatchesForReport,
   processReportMatching,
@@ -250,6 +252,31 @@ export function createReportsRouter(options?: { rateLimitMax?: number }) {
           ...(req.requestId ? { requestId: req.requestId } : {}),
         };
         res.status(200).json(payload);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    "/:id/flag",
+    requireAuth,
+    requireCsrf,
+    writeLimiter,
+    validateBody(
+      z.object({
+        reason: z.string().trim().min(5, "Please provide at least 5 characters").max(500),
+      }),
+    ),
+    async (req, res, next) => {
+      try {
+        const id = validateUuid(String(req.params.id ?? ""));
+        const modCase = await flagReportForModeration(id, req.auth!.userId, req.body.reason);
+        res.status(201).json({
+          success: true,
+          data: modCase,
+          ...(req.requestId ? { requestId: req.requestId } : {}),
+        });
       } catch (err) {
         next(err);
       }

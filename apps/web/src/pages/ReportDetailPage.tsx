@@ -43,6 +43,12 @@ export function ReportDetailPage() {
 
   const [matches, setMatches] = useState<MatchItem[]>([]);
   const [matchesLoading, setMatchesLoading] = useState(false);
+
+  const [flagOpen, setFlagOpen] = useState(false);
+  const [flagReason, setFlagReason] = useState("");
+  const [flagBusy, setFlagBusy] = useState(false);
+  const [flagError, setFlagError] = useState<string | null>(null);
+  const [flagSuccess, setFlagSuccess] = useState<string | null>(null);
   const [matchesError, setMatchesError] = useState<string | null>(null);
   const [showDismissed, setShowDismissed] = useState(false);
 
@@ -498,6 +504,105 @@ export function ReportDetailPage() {
           </div>
         ) : null}
       </Card>
+
+      {accessToken && !ownerView && report.status !== "CLOSED" ? (
+        <Card>
+          <CardHeader>
+            <div>
+              <CardTitle>Report a Concern</CardTitle>
+              <CardDescription>
+                Flag this listing for moderator review if it contains spam, abuse, or suspicious
+                details.
+              </CardDescription>
+            </div>
+            {!flagOpen && !flagSuccess ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setFlagError(null);
+                  setFlagOpen(true);
+                }}
+              >
+                Flag Report
+              </Button>
+            ) : null}
+          </CardHeader>
+
+          {flagSuccess ? (
+            <div className="ll-alert ll-alert--success" role="status">
+              {flagSuccess}
+            </div>
+          ) : null}
+
+          {flagError ? (
+            <div className="ll-alert ll-alert--error" role="alert">
+              {flagError}
+            </div>
+          ) : null}
+
+          {flagOpen ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!id) return;
+                const trimmed = flagReason.trim();
+                if (trimmed.length < 5) {
+                  setFlagError("Please provide at least 5 characters explaining the concern.");
+                  return;
+                }
+                setFlagBusy(true);
+                setFlagError(null);
+                void apiRequest<{ id: string }>(`/reports/${id}/flag`, {
+                  method: "POST",
+                  accessToken,
+                  withCsrf: true,
+                  body: { reason: trimmed },
+                })
+                  .then(() => {
+                    setFlagSuccess("Report flagged for moderator review.");
+                    setFlagOpen(false);
+                    setFlagReason("");
+                  })
+                  .catch((err) => {
+                    setFlagError(
+                      err instanceof ApiClientError ? err.message : "Could not flag report."
+                    );
+                  })
+                  .finally(() => setFlagBusy(false));
+              }}
+              style={{ display: "grid", gap: 12 }}
+            >
+              <Input
+                label="Reason for flagging"
+                value={flagReason}
+                onChange={(e) => setFlagReason(e.target.value)}
+                placeholder="Describe why moderators should review this report..."
+                required
+                minLength={5}
+                maxLength={1000}
+              />
+              <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setFlagOpen(false);
+                    setFlagError(null);
+                  }}
+                  disabled={flagBusy}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" variant="navy" size="sm" disabled={flagBusy}>
+                  {flagBusy ? "Submitting..." : "Submit Flag"}
+                </Button>
+              </div>
+            </form>
+          ) : null}
+        </Card>
+      ) : null}
 
       {ownerView && report.status === "OPEN" ? (
         <Card>

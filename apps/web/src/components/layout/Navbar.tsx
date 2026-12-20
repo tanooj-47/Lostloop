@@ -123,6 +123,17 @@ export function Navbar() {
               >
                 Handovers
               </NavLink>
+              {(user.role === "ADMIN" || user.role === "MODERATOR") && (
+                <NavLink
+                  to="/admin"
+                  onClick={closeMenu}
+                  className={({ isActive }) =>
+                    `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+                  }
+                >
+                  Admin
+                </NavLink>
+              )}
               <NotificationBell onNavigate={closeMenu} />
               <NavLink
                 to="/profile"
