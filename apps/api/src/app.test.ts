@@ -82,6 +82,14 @@ describe("LostLoop API", () => {
     expect(res.body.data.checks.redis.status).toBe("down");
   });
 
+  it("returns 200 on GET /api/v1/health/live without querying database or redis", async () => {
+    const app = createApp();
+    const res = await request(app).get("/api/v1/health/live");
+    expect(res.status).toBe(200);
+    expect(res.body.data.status).toBe("ok");
+    expect(res.body.data.service).toBe("lostloop-api");
+  });
+
   it("returns structured 404 JSON for unknown routes", async () => {
     const app = createApp();
     const res = await request(app).get("/api/v1/does-not-exist");

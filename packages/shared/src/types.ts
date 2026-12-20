@@ -42,6 +42,10 @@ export interface HealthReport {
       };
     };
     redis: DependencyCheck;
+    storage?: DependencyCheck;
+    ai?: DependencyCheck & {
+      modelsLoaded?: boolean;
+    };
   };
 }
 

@@ -52,4 +52,58 @@ describe("parseEnv", () => {
       }),
     ).toThrow(/COOKIE_SECURE/i);
   });
+
+  it("rejects memory email, wildcard CORS, non-HTTPS APP_BASE_URL, and insecure cookies in production", () => {
+    const prodSecret = "prod_secret_at_least_32_characters_long_12345";
+    expect(() =>
+      parseEnv({
+        NODE_ENV: "production",
+        DATABASE_URL: "postgresql://lostloop:secret@db:5432/lostloop",
+        JWT_ACCESS_SECRET: prodSecret,
+        EMAIL_PROVIDER: "memory",
+        APP_BASE_URL: "https://lostloop.example.com",
+        COOKIE_SECURE: "true",
+      }),
+    ).toThrow(/EMAIL_PROVIDER/i);
+
+    expect(() =>
+      parseEnv({
+        NODE_ENV: "production",
+        DATABASE_URL: "postgresql://lostloop:secret@db:5432/lostloop",
+        JWT_ACCESS_SECRET: prodSecret,
+        CORS_ORIGIN: "*",
+        APP_BASE_URL: "https://lostloop.example.com",
+        COOKIE_SECURE: "true",
+      }),
+    ).toThrow(/CORS_ORIGIN/i);
+
+    expect(() =>
+      parseEnv({
+        NODE_ENV: "production",
+        DATABASE_URL: "postgresql://lostloop:secret@db:5432/lostloop",
+        JWT_ACCESS_SECRET: prodSecret,
+        APP_BASE_URL: "http://lostloop.example.com",
+        COOKIE_SECURE: "false",
+      }),
+    ).toThrow(/APP_BASE_URL/i);
+  });
+
+  it("accepts a valid production configuration", () => {
+    const env = parseEnv({
+      NODE_ENV: "production",
+      DATABASE_URL: "postgresql://lostloop:secret@db:5432/lostloop",
+      JWT_ACCESS_SECRET: "prod_secret_at_least_32_characters_long_12345",
+      CORS_ORIGIN: "https://lostloop.example.com",
+      APP_BASE_URL: "https://lostloop.example.com",
+      COOKIE_SECURE: "true",
+      EMAIL_PROVIDER: "smtp",
+      TRUST_PROXY: "1",
+      RUN_WORKERS_IN_API: "false",
+    });
+
+    expect(env.NODE_ENV).toBe("production");
+    expect(env.TRUST_PROXY).toBe(1);
+    expect(env.RUN_WORKERS_IN_API).toBe(false);
+    expect(env.DB_STATEMENT_TIMEOUT_MS).toBe(15_000);
+  });
 });

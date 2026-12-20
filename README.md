@@ -161,6 +161,7 @@ pytest
 - Claims & Ownership Verification API specification: [docs/api-claims.md](docs/api-claims.md)
 - AI Matching, pgvector Retrieval & Evaluation specification: [docs/api-matching.md](docs/api-matching.md)
 - Admin Moderation, Trust & Operational Analytics API specification: [docs/api-admin.md](docs/api-admin.md)
+- Production Deployment, Operations & Recovery guide: [docs/deployment.md](docs/deployment.md)
 - Architecture overview: [docs/architecture.md](docs/architecture.md)
 
 ## Troubleshooting

@@ -1,0 +1,88 @@
+name: LostLoop CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: lostloop
+          POSTGRES_PASSWORD: lostloop_ci_password
+          POSTGRES_DB: lostloop
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lostloop -d lostloop"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://lostloop:lostloop_ci_password@localhost:5432/lostloop
+      REDIS_URL: redis://localhost:6379
+      JWT_ACCESS_SECRET: ci_test_jwt_secret_at_least_32_characters_long
+      EMAIL_PROVIDER: memory
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install PostGIS in PostgreSQL container
+        run: |
+          PG_CID=$(docker ps -q --filter "ancestor=pgvector/pgvector:pg16")
+          docker exec "$PG_CID" sh -c "apt-get update && apt-get install -y --no-install-recommends postgresql-16-postgis-3 && rm -rf /var/lib/apt/lists/*"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build, typecheck, and lint
+        run: |
+          pnpm build
+          pnpm typecheck
+          pnpm lint
+
+      - name: Run database migrations (and verify idempotency)
+        run: |
+          pnpm db:migrate
+          pnpm db:migrate
+
+      - name: Run JS/TS unit and PostgreSQL integration tests
+        run: pnpm -r --workspace-concurrency=1 test
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install and test Python AI service
+        working-directory: services/ai
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest
+          pytest

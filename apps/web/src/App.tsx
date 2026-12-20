@@ -1,5 +1,6 @@
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { ProtectedRoute, StaffRoute } from "./components/auth/ProtectedRoute.js";
+import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { AppShell } from "./components/layout/AppShell.js";
 import { AuthProvider } from "./context/AuthContext.js";
 import { AdminConsolePage } from "./pages/AdminConsolePage.js";
@@ -26,7 +27,8 @@ import { VerifyEmailPage } from "./pages/VerifyEmailPage.js";
 
 export function AppRoutes() {
   return (
-    <AppShell>
+    <ErrorBoundary>
+      <AppShell>
       <Routes>
         <Route path="/" element={<OverviewPage />} />
         <Route path="/reports" element={<ReportsExplorerPage />} />
@@ -143,6 +145,7 @@ export function AppRoutes() {
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </AppShell>
+    </ErrorBoundary>
   );
 }
 

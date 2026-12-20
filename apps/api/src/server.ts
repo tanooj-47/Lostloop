@@ -11,16 +11,25 @@ import { closeDetectionWorker, startDetectionWorker } from "./services/admin/det
 const env = getEnv();
 const app = createApp();
 
-startMatchingWorker();
-startNotificationWorker();
-startDetectionWorker();
+if (env.RUN_WORKERS_IN_API) {
+  startMatchingWorker();
+  startNotificationWorker();
+  startDetectionWorker();
+}
 
 const server = app.listen(env.API_PORT, env.API_HOST, () => {
   logger.info(
-    { host: env.API_HOST, port: env.API_PORT, env: env.NODE_ENV },
+    {
+      host: env.API_HOST,
+      port: env.API_PORT,
+      env: env.NODE_ENV,
+      inProcessWorkers: env.RUN_WORKERS_IN_API,
+    },
     "LostLoop API server listening",
   );
 });
+server.requestTimeout = env.API_REQUEST_TIMEOUT_MS;
+server.headersTimeout = Math.min(env.API_REQUEST_TIMEOUT_MS + 5_000, 65_000);
 
 let isShuttingDown = false;
 

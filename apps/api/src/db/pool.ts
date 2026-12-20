@@ -9,9 +9,11 @@ export function getPool(): Pool {
     const env = getEnv();
     pool = new Pool({
       connectionString: env.DATABASE_URL,
-      max: 10,
+      max: env.DB_POOL_MAX,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,
+      statement_timeout: env.DB_STATEMENT_TIMEOUT_MS,
+      query_timeout: env.DB_QUERY_TIMEOUT_MS,
     });
 
     pool.on("error", (err) => {

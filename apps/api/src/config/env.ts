@@ -14,6 +14,11 @@ const booleanFromString = z
   .default("false")
   .transform((val) => val === "true");
 
+const trueByDefaultBoolean = z
+  .enum(["true", "false"])
+  .default("true")
+  .transform((val) => val === "true");
+
 const DEV_JWT_SECRET = "lostloop_dev_access_secret_change_in_production_32chars";
 
 const envSchema = z
@@ -21,6 +26,13 @@ const envSchema = z
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     API_HOST: z.string().min(1).default("0.0.0.0"),
     API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+    TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
+    RUN_WORKERS_IN_API: trueByDefaultBoolean,
+    ALLOW_HTTP_IN_PROD: booleanFromString,
+    API_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(30_000),
+    DB_POOL_MAX: z.coerce.number().int().min(2).max(100).default(10),
+    DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(15_000),
+    DB_QUERY_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(20_000),
     CORS_ORIGIN: z.string().min(1).default("http://localhost:5173"),
     APP_BASE_URL: z.string().url().default("http://localhost:5173"),
     LOG_LEVEL: z
@@ -64,12 +76,44 @@ const envSchema = z
     MATCH_MAX_SUGGESTIONS: z.coerce.number().int().min(1).max(50).default(10),
   })
   .superRefine((data, ctx) => {
-    if (data.NODE_ENV === "production" && data.JWT_ACCESS_SECRET === DEV_JWT_SECRET) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["JWT_ACCESS_SECRET"],
-        message: "JWT_ACCESS_SECRET must be explicitly set to a unique secret in production",
-      });
+    if (data.NODE_ENV === "production") {
+      if (data.JWT_ACCESS_SECRET === DEV_JWT_SECRET) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["JWT_ACCESS_SECRET"],
+          message: "JWT_ACCESS_SECRET must be explicitly set to a unique secret in production",
+        });
+      }
+      if (data.EMAIL_PROVIDER === "memory") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["EMAIL_PROVIDER"],
+          message: "EMAIL_PROVIDER cannot be 'memory' in production",
+        });
+      }
+      if (data.CORS_ORIGIN.split(",").some((o) => o.trim() === "*")) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["CORS_ORIGIN"],
+          message: "CORS_ORIGIN cannot contain wildcard '*' in production",
+        });
+      }
+      if (!data.ALLOW_HTTP_IN_PROD) {
+        if (!data.APP_BASE_URL.startsWith("https://")) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["APP_BASE_URL"],
+            message: "APP_BASE_URL must use https:// in production (or set ALLOW_HTTP_IN_PROD=true for internal staging)",
+          });
+        }
+        if (!data.COOKIE_SECURE) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["COOKIE_SECURE"],
+            message: "COOKIE_SECURE must be true in production (or set ALLOW_HTTP_IN_PROD=true for internal staging)",
+          });
+        }
+      }
     }
     if (data.COOKIE_SAMESITE === "none" && !data.COOKIE_SECURE) {
       ctx.addIssue({
