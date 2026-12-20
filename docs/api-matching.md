@@ -83,13 +83,25 @@ Measured using deterministic synthetic unit vectors (`seed = 20261220`, 20 queri
 | 50,000 | Image | `Index Scan using idx_rev_image_clip_hnsw` + `item_reports_pkey` | `37.95 ms` | `72.18 ms` | `0.186` |
 
 - **Storage at 50,000 candidates (100,000 versioned rows)**: `report_embedding_versions` total `484 MB`, `idx_rev_text_minilm_hnsw` `98 MB`, `idx_rev_image_clip_hnsw` `130 MB`.
-- **Important Scaling Limitation**: When PostgreSQL switches to HNSW at 10k/50k rows with default `hnsw.ef_search = 40`, post-filtering by `item_reports.category` (~25% selectivity) causes HNSW to visit ~211 candidates and stop early, reducing Recall@50 (`0.500` at 10k Text, `0.235` at 50k Text, `0.186` at 50k Image). Production deployments exceeding ~10k open reports should tune `hnsw.ef_search` (or adopt pgvector 0.8.0 iterative index scans).
+- **HNSW Tuning Investigation (`apps/api/src/eval/run-hnsw-tuning.ts`, PostgreSQL `16.16`, `pgvector 1.0.0`)**:
+  At `50,000` candidates (where PostgreSQL selects `idx_rev_text_minilm_hnsw` and `idx_rev_image_clip_hnsw`), post-filtering by `item_reports.category` (~25% selectivity) causes baseline `hnsw.ef_search = 40, iterative_scan = strict_order` to stop early (`R@50 = 0.226` Text, `0.225` Image). Controlled tuning measurements at `50,000` candidates (20 queries):
+  - `ef_search = 40` (baseline): Text `R@50 = 0.226` (`5.88 ms` mean), Image `R@50 = 0.225` (`4.45 ms` mean)
+  - `ef_search = 100`: Text `R@50 = 0.317` (`5.39 ms` mean), Image `R@50 = 0.301` (`7.00 ms` mean)
+  - `ef_search = 200`: Text `R@50 = 0.422` (`7.52 ms` mean), Image `R@50 = 0.387` (`9.38 ms` mean)
+  - `ef_search = 400`: Text `R@50 = 0.577` (`12.10 ms` mean), Image `R@50 = 0.530` (`14.50 ms` mean)
+  - `ef_search = 100 + iterative_scan = relaxed_order`: Text `R@50 = 0.427` (`7.85 ms` mean), Image `R@50 = 0.404` (`12.13 ms` mean)
+  - **Production Setting**: `retrieveMultimodalCandidates` executes Path A and Path B inside `BEGIN READ ONLY` transactions with `SET LOCAL hnsw.ef_search = 200` and `SET LOCAL hnsw.iterative_scan = relaxed_order`, nearly doubling 50k filtered HNSW recall at ~8–12 ms mean latency without altering global database settings or affecting pooled API connections. Post-filtering on `item_reports.category` remains a documented scaling trade-off beyond ~25k–50k open reports.
 
 ### 4.5 Real-Photograph Evaluation Status
 
 - **Investigated Dataset**: Caltech-101 (`CC BY 4.0`, official CaltechDATA archive `https://data.caltech.edu/records/mzrjq-6wc02/files/caltech-101.zip?download=1` and Hugging Face `flwrlabs/caltech101`).
 - **Why Unsuitable / Unavailable Without Extra Dependencies**: CaltechDATA returned HTTP `403 Forbidden` to programmatic retrieval (`urllib` and `curl`), `flwrlabs/caltech101` is packaged in Parquet requiring `pyarrow`/`datasets`, `torchvision` is not installed in `services/ai/.venv`, and Caltech-101 provides category-level classes rather than same-instance lost/found object pairs.
 - **Status**: Real-world smartphone photograph retrieval quality remains **unverified**; all image evaluation metrics in `results.json` come from deterministic `synthetic_pil_224x224` renders.
+
+### 4.6 Missing-Signal vs. Measured-Zero Scoring Behavior
+
+- `scoreMatchCandidate` distinguishes **`textSimilarity = null`** (unavailable text embedding -> `text` weight `0.45` excluded from normalization, `"text_similarity"` added to `missingSignals`, `scores.textScore = 0` for DB compatibility) from **measured `textSimilarity = 0`** (two orthogonal text embeddings -> `text` weight `0.45` included, `"text_similarity"` absent from `missingSignals`).
+- In the persisted `IMAGE_ONLY` saturation test (`0.526`), both reports had active `TEXT` embeddings, so similarity enrichment measured `textSimilarity = 0` (`(0*0.45 + 1.0*0.20 + 1.0*0.15 + 1.0*0.10 + 1.0*0.05) / 0.95 = 0.526`). In the standalone test (`0.975`), `textSimilarity` was explicitly `null` (`(0.95*0.20 + 1.0*0.15 + 1.0*0.05) / 0.40 = 0.975`). Both behaviors are verified by unit and PostgreSQL integration tests.
 
 ## 5. REST Endpoints (`/api/v1`)
 

@@ -258,6 +258,26 @@ function mapMatchRow(
   };
 }
 
+async function runHnswScopedQuery<T extends object>(
+  sql: string,
+  params: unknown[],
+): Promise<T[]> {
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN READ ONLY");
+    await client.query("SET LOCAL hnsw.ef_search = 200");
+    await client.query("SET LOCAL hnsw.iterative_scan = relaxed_order");
+    const res = await client.query<T>(sql, params);
+    await client.query("COMMIT");
+    return res.rows;
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 export async function retrieveMultimodalCandidates(params: {
   reportId: string;
   reportType: ReportType;
@@ -325,7 +345,7 @@ export async function retrieveMultimodalCandidates(params: {
     const categoryParamIdx = useMiniLmHnsw ? "$4" : "$5";
     const limitParamIdx = useMiniLmHnsw ? "$5" : "$8";
 
-    const textRes = await pool.query<CandidateRow>(
+    textCandidates = await runHnswScopedQuery<CandidateRow>(
       `SELECT
          r.id, r.report_type, r.category, r.item_brand, r.item_color,
          r.location_description, r.incident_date, v.content_hash,
@@ -353,7 +373,6 @@ export async function retrieveMultimodalCandidates(params: {
        LIMIT ${limitParamIdx}`,
       textParams,
     );
-    textCandidates = textRes.rows;
   }
 
   let imageCandidates: CandidateRow[] = [];
@@ -381,7 +400,7 @@ export async function retrieveMultimodalCandidates(params: {
     const categoryParamIdx = useClipHnsw ? "$4" : "$5";
     const limitParamIdx = useClipHnsw ? "$5" : "$8";
 
-    const imgRes = await pool.query<CandidateRow>(
+    imageCandidates = await runHnswScopedQuery<CandidateRow>(
       `SELECT
          r.id, r.report_type, r.category, r.item_brand, r.item_color,
          r.location_description, r.incident_date, v.content_hash,
@@ -409,7 +428,6 @@ export async function retrieveMultimodalCandidates(params: {
        LIMIT ${limitParamIdx}`,
       imgParams,
     );
-    imageCandidates = imgRes.rows;
   }
 
   const mergedCandidates = mergeMultimodalCandidates(

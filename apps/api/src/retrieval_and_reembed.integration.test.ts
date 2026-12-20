@@ -851,4 +851,105 @@ describe("Phase 8.1 Multimodal Retrieval & Safe Re-embedding Integration (Postgr
     expect(textSuccessRun.failed).toBe(0);
     await assertActiveState("v2", "v1");
   });
+
+  it("persists missing_signals=['text_similarity', ...] when candidate lacks a TEXT embedding vs excluding it when measured text_similarity=0", async () => {
+    const ai: AiClient = {
+      async embedText() {
+        return {
+          provider: "test_minilm",
+          model: "sentence-transformers/all-MiniLM-L6-v2",
+          modelVersion: "v1",
+          dimensions: 384,
+          vector: makeUnitVec(384, [15, 16, 17]),
+        };
+      },
+      async embedImage() {
+        return {
+          provider: "test_clip",
+          model: "openai/clip-vit-base-patch32",
+          modelVersion: "v1",
+          dimensions: 512,
+          vector: makeUnitVec(512, [60, 61, 62]),
+        };
+      },
+    };
+    setAiClient(ai);
+
+    const finder = await createVerifiedUser(app, "nulltext-finder");
+    const owner = await createVerifiedUser(app, "nulltext-owner");
+    const pool = getPool();
+
+    const foundRes = await request(app)
+      .post("/api/v1/reports")
+      .set("Authorization", `Bearer ${finder.token}`)
+      .send({
+        reportType: "FOUND",
+        title: "Camera lens cap",
+        description: "Found near arts building",
+        category: "ELECTRONICS",
+        locationDescription: "Arts Building",
+        incidentDate: "2026-12-18",
+      });
+    expect(foundRes.status).toBe(201);
+    const foundId = foundRes.body.data.id as string;
+
+    const imgUp = await request(app)
+      .post(`/api/v1/reports/${foundId}/images`)
+      .set("Authorization", `Bearer ${finder.token}`)
+      .attach("images", TINY_PNG, "cap.png");
+    expect(imgUp.status).toBe(201);
+
+    // Stage ONLY an IMAGE embedding for foundId (no TEXT embedding)
+    await stageAndActivateEmbedding({
+      reportId: foundId,
+      modality: "IMAGE",
+      provider: "test_clip",
+      model: "openai/clip-vit-base-patch32",
+      modelVersion: "v1",
+      dimensions: 512,
+      contentHash: "only-img-cap",
+      vector: makeUnitVec(512, [60, 61, 62]),
+      vectorLiteral: JSON.stringify(makeUnitVec(512, [60, 61, 62])),
+    });
+
+    const lostRes = await request(app)
+      .post("/api/v1/reports")
+      .set("Authorization", `Bearer ${owner.token}`)
+      .send({
+        reportType: "LOST",
+        title: "Lost camera lens cap",
+        description: "Dropped near arts building",
+        category: "ELECTRONICS",
+        locationDescription: "Arts Building",
+        incidentDate: "2026-12-18",
+      });
+    expect(lostRes.status).toBe(201);
+    const lostId = lostRes.body.data.id as string;
+
+    const lostImgUp = await request(app)
+      .post(`/api/v1/reports/${lostId}/images`)
+      .set("Authorization", `Bearer ${owner.token}`)
+      .attach("images", TINY_PNG, "lost-cap.png");
+    expect(lostImgUp.status).toBe(201);
+
+    await processReportMatching(lostId);
+
+    const rowRes = await pool.query<{
+      text_score: number;
+      image_score: number | null;
+      relevance_score: number;
+      missing_signals: string[];
+    }>(
+      `SELECT text_score, image_score, relevance_score, missing_signals
+       FROM report_matches
+       WHERE lost_report_id = $1 AND found_report_id = $2`,
+      [lostId, foundId],
+    );
+    expect(rowRes.rows).toHaveLength(1);
+    expect(Number(rowRes.rows[0]!.text_score)).toBe(0);
+    expect(Number(rowRes.rows[0]!.image_score)).toBeCloseTo(1, 3);
+    expect(rowRes.rows[0]!.missing_signals).toContain("text_similarity");
+    // Available weights: image(0.20) + category(0.15) + temporal(0.05) = 0.40 -> 0.40 / 0.40 = 1.0
+    expect(Number(rowRes.rows[0]!.relevance_score)).toBe(1);
+  });
 });
