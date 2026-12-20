@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import type { PoolClient } from "pg";
 import type { UserProfile, UserRole } from "@lostloop/shared";
 import { getEnv } from "../config/env.js";
 import { getPool } from "../db/pool.js";
@@ -250,11 +251,17 @@ export async function resendVerificationEmail(rawEmail: string): Promise<void> {
 const DUMMY_PASSWORD_HASH =
   "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
+export interface TransactionSyncHooks {
+  onUserLockAcquired?: (client: PoolClient) => Promise<void>;
+  onBeforeCommit?: (client: PoolClient) => Promise<void>;
+}
+
 export async function loginUser(input: {
   email: string;
   password: string;
   userAgent?: string;
   ipAddress?: string;
+  _syncHooks?: TransactionSyncHooks;
 }): Promise<{
   accessToken: string;
   expiresInSeconds: number;
@@ -265,17 +272,14 @@ export async function loginUser(input: {
   const env = getEnv();
   const email = normalizeEmail(input.email);
 
-  const userRes = await pool.query<
-    UserRow & { is_suspended: boolean; suspended_until: Date | null; db_now: Date }
-  >(
-    `SELECT ${USER_PROFILE_COLUMNS}, password_hash, is_suspended, suspended_until, NOW() AS db_now
-     FROM users
-     WHERE email = $1`,
+  // 1. Preliminary unlocked lookup + expensive Argon2id verification outside DB lock
+  const prelimRes = await pool.query<{ id: string; password_hash: string }>(
+    `SELECT id, password_hash FROM users WHERE email = $1`,
     [email],
   );
-  const userRow = userRes.rows[0];
+  const prelimRow = prelimRes.rows[0];
 
-  if (!userRow) {
+  if (!prelimRow) {
     await verifyPassword(DUMMY_PASSWORD_HASH, input.password);
     throw new AppError("Invalid email or password", {
       statusCode: 401,
@@ -283,20 +287,11 @@ export async function loginUser(input: {
     });
   }
 
-  const passwordValid = await verifyPassword(userRow.password_hash, input.password);
+  const passwordValid = await verifyPassword(prelimRow.password_hash, input.password);
   if (!passwordValid) {
     throw new AppError("Invalid email or password", {
       statusCode: 401,
       code: "INVALID_CREDENTIALS",
-    });
-  }
-
-  assertAccountEligible(userRow, "login");
-
-  if (!userRow.email_verified_at) {
-    throw new AppError("Please verify your email address before signing in", {
-      statusCode: 403,
-      code: "EMAIL_NOT_VERIFIED",
     });
   }
 
@@ -311,11 +306,44 @@ export async function loginUser(input: {
   try {
     await client.query("BEGIN");
 
+    // 2. Lock user row FIRST as the serialization point
+    const lockedRes = await client.query<
+      UserRow & { is_suspended: boolean; suspended_until: Date | null; db_now: Date }
+    >(
+      `SELECT ${USER_PROFILE_COLUMNS}, password_hash, is_suspended, suspended_until, NOW() AS db_now
+       FROM users
+       WHERE id = $1
+       FOR UPDATE`,
+      [prelimRow.id],
+    );
+    const lockedUser = lockedRes.rows[0];
+    if (!lockedUser || lockedUser.password_hash !== prelimRow.password_hash) {
+      throw new AppError("Invalid email or password", {
+        statusCode: 401,
+        code: "INVALID_CREDENTIALS",
+      });
+    }
+
+    if (input._syncHooks?.onUserLockAcquired) {
+      await input._syncHooks.onUserLockAcquired(client);
+    }
+
+    // 3. Revalidate eligibility & verification under the user lock
+    assertAccountEligible(lockedUser, "login");
+
+    if (!lockedUser.email_verified_at) {
+      throw new AppError("Please verify your email address before signing in", {
+        statusCode: 403,
+        code: "EMAIL_NOT_VERIFIED",
+      });
+    }
+
+    // 4. Insert refresh session & update activity only after locked revalidation
     await client.query(
       `INSERT INTO refresh_sessions (user_id, token_family_id, hashed_token, expires_at, user_agent, ip_address)
        VALUES ($1, $2, $3, $4, $5, $6)`,
       [
-        userRow.id,
+        lockedUser.id,
         familyId,
         hashedRefreshToken,
         refreshExpiresAt,
@@ -326,13 +354,17 @@ export async function loginUser(input: {
 
     const updatedRes = await client.query<Omit<UserRow, "password_hash">>(
       `UPDATE users SET last_login_at = NOW(), last_activity_at = NOW() WHERE id = $1 RETURNING ${USER_PROFILE_COLUMNS}`,
-      [userRow.id],
+      [lockedUser.id],
     );
     const updatedRow = updatedRes.rows[0];
     if (!updatedRow) {
       throw new Error("Failed to update user last_login_at");
     }
     updatedUser = mapUserRow(updatedRow);
+
+    if (input._syncHooks?.onBeforeCommit) {
+      await input._syncHooks.onBeforeCommit(client);
+    }
 
     await client.query("COMMIT");
   } catch (err) {
@@ -356,6 +388,7 @@ export async function refreshSession(input: {
   rawRefreshToken: string;
   userAgent?: string;
   ipAddress?: string;
+  _syncHooks?: TransactionSyncHooks;
 }): Promise<{
   accessToken: string;
   expiresInSeconds: number;
@@ -364,12 +397,53 @@ export async function refreshSession(input: {
 }> {
   const pool = getPool();
   const env = getEnv();
-  const client = await pool.connect();
   const hashedToken = hashToken(input.rawRefreshToken);
+
+  // 1. Preliminary unlocked lookup only to identify user_id for user-first locking
+  const prelimSessionRes = await pool.query<{ user_id: string }>(
+    `SELECT user_id FROM refresh_sessions WHERE hashed_token = $1`,
+    [hashedToken],
+  );
+  const prelimSession = prelimSessionRes.rows[0];
+  if (!prelimSession) {
+    throw new AppError("Invalid refresh token", {
+      statusCode: 401,
+      code: "INVALID_REFRESH_TOKEN",
+    });
+  }
+
+  const client = await pool.connect();
 
   try {
     await client.query("BEGIN");
 
+    // 2. Lock user row FIRST as the serialization point
+    const userRes = await client.query<
+      Omit<UserRow, "password_hash"> & {
+        is_suspended: boolean;
+        suspended_until: Date | null;
+        db_now: Date;
+      }
+    >(
+      `SELECT ${USER_PROFILE_COLUMNS}, is_suspended, suspended_until, NOW() AS db_now
+       FROM users
+       WHERE id = $1
+       FOR UPDATE`,
+      [prelimSession.user_id],
+    );
+    const userRow = userRes.rows[0];
+    if (!userRow) {
+      throw new AppError("Account is inactive or no longer exists", {
+        statusCode: 401,
+        code: "UNAUTHORIZED",
+      });
+    }
+
+    if (input._syncHooks?.onUserLockAcquired) {
+      await input._syncHooks.onUserLockAcquired(client);
+    }
+
+    // 3. Re-read & lock the refresh_sessions row AFTER user lock
     const sessionRes = await client.query<{
       id: string;
       user_id: string;
@@ -385,7 +459,7 @@ export async function refreshSession(input: {
     );
 
     const session = sessionRes.rows[0];
-    if (!session) {
+    if (!session || session.user_id !== userRow.id) {
       throw new AppError("Invalid refresh token", {
         statusCode: 401,
         code: "INVALID_REFRESH_TOKEN",
@@ -406,7 +480,7 @@ export async function refreshSession(input: {
       });
     }
 
-    if (session.expires_at.getTime() <= Date.now()) {
+    if (session.expires_at.getTime() <= userRow.db_now.getTime()) {
       await client.query(
         "UPDATE refresh_sessions SET revoked_at = NOW() WHERE id = $1",
         [session.id],
@@ -418,27 +492,10 @@ export async function refreshSession(input: {
       });
     }
 
-    const userRes = await client.query<
-      Omit<UserRow, "password_hash"> & {
-        is_suspended: boolean;
-        suspended_until: Date | null;
-        db_now: Date;
-      }
-    >(
-      `SELECT ${USER_PROFILE_COLUMNS}, is_suspended, suspended_until, NOW() AS db_now
-       FROM users
-       WHERE id = $1`,
-      [session.user_id],
-    );
-    const userRow = userRes.rows[0];
+    // 4. Revalidate account eligibility under the user lock
     assertAccountEligible(userRow, "session");
-    if (!userRow) {
-      throw new AppError("Account is inactive or no longer exists", {
-        statusCode: 401,
-        code: "UNAUTHORIZED",
-      });
-    }
 
+    // 5. Rotate atomically
     const newRawToken = generateOpaqueToken();
     const newHashedToken = hashToken(newRawToken);
     const newExpiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
@@ -464,6 +521,10 @@ export async function refreshSession(input: {
        WHERE id = $2`,
       [newSessionId, session.id],
     );
+
+    if (input._syncHooks?.onBeforeCommit) {
+      await input._syncHooks.onBeforeCommit(client);
+    }
 
     await client.query("COMMIT");
 
@@ -622,6 +683,8 @@ export async function resetPassword(input: {
         code: "RESET_TOKEN_EXPIRED",
       });
     }
+
+    await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [tokenRow.user_id]);
 
     await client.query(
       "UPDATE users SET password_hash = $1 WHERE id = $2",

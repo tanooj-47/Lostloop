@@ -1,3 +1,4 @@
+import type { PoolClient } from "pg";
 import type {
   AdminModerationReportItem,
   AdminUserSummary,
@@ -979,6 +980,10 @@ export async function updateUserRestriction(
     action: "SUSPEND" | "REINSTATE";
     reason: string;
     suspendedUntil?: string | null;
+    _syncHooks?: {
+      onUserLockAcquired?: (client: PoolClient) => Promise<void>;
+      onBeforeCommit?: (client: PoolClient) => Promise<void>;
+    };
   },
 ): Promise<AdminUserSummary> {
   if (actor.role !== "ADMIN") {
@@ -1021,6 +1026,10 @@ export async function updateUserRestriction(
         statusCode: 403,
         code: "FORBIDDEN",
       });
+    }
+
+    if (input._syncHooks?.onUserLockAcquired) {
+      await input._syncHooks.onUserLockAcquired(client);
     }
 
     const currentlySuspended = isCurrentlySuspended(target);
@@ -1082,6 +1091,10 @@ export async function updateUserRestriction(
         previousIsActive: target.is_active,
       },
     });
+
+    if (input._syncHooks?.onBeforeCommit) {
+      await input._syncHooks.onBeforeCommit(client);
+    }
 
     await client.query("COMMIT");
   } catch (err) {
