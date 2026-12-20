@@ -1,0 +1,28 @@
+{
+  "dataset_name": "user_provided_real_photos_example",
+  "license": "CC-BY-4.0 or CC0 (verify before running)",
+  "notes": "Place legally obtained photographs in subdirectories relative to this manifest. Query images must not share SHA-256 hashes or capture sessions with candidate images.",
+  "candidates": [
+    {
+      "id": "found_001",
+      "title": "Black leather wallet",
+      "description": "Found outside library main entrance",
+      "category": "WALLET_BAG",
+      "brand": "Fossil",
+      "color": "Black",
+      "image_paths": ["photos/found_001.jpg"]
+    }
+  ],
+  "queries": [
+    {
+      "id": "lost_001",
+      "title": "Lost dark wallet",
+      "description": "Dropped near library steps",
+      "category": "WALLET_BAG",
+      "brand": "Fossil",
+      "color": "Black",
+      "image_paths": ["photos/lost_001.jpg"],
+      "relevant_ids": ["found_001"]
+    }
+  ]
+}

@@ -92,16 +92,23 @@ Measured using deterministic synthetic unit vectors (`seed = 20261220`, 20 queri
   - `ef_search = 100 + iterative_scan = relaxed_order`: Text `R@50 = 0.427` (`7.85 ms` mean), Image `R@50 = 0.404` (`12.13 ms` mean)
   - **Production Setting**: `retrieveMultimodalCandidates` executes Path A and Path B inside `BEGIN READ ONLY` transactions with `SET LOCAL hnsw.ef_search = 200` and `SET LOCAL hnsw.iterative_scan = relaxed_order`, nearly doubling 50k filtered HNSW recall at ~8–12 ms mean latency without altering global database settings or affecting pooled API connections. Post-filtering on `item_reports.category` remains a documented scaling trade-off beyond ~25k–50k open reports.
 
-### 4.5 Real-Photograph Evaluation Status
+### 4.5 Real-Photograph Evaluation Status & Harness
 
 - **Investigated Dataset**: Caltech-101 (`CC BY 4.0`, official CaltechDATA archive `https://data.caltech.edu/records/mzrjq-6wc02/files/caltech-101.zip?download=1` and Hugging Face `flwrlabs/caltech101`).
 - **Why Unsuitable / Unavailable Without Extra Dependencies**: CaltechDATA returned HTTP `403 Forbidden` to programmatic retrieval (`urllib` and `curl`), `flwrlabs/caltech101` is packaged in Parquet requiring `pyarrow`/`datasets`, `torchvision` is not installed in `services/ai/.venv`, and Caltech-101 provides category-level classes rather than same-instance lost/found object pairs.
 - **Status**: Real-world smartphone photograph retrieval quality remains **unverified**; all image evaluation metrics in `results.json` come from deterministic `synthetic_pil_224x224` renders.
+- **Reproducible User-Provided Photo Harness (`services/ai/eval/real_photo_eval.py`)**: Accepts a local JSON manifest (`services/ai/eval/manifest.example.json`), enforces relative-path containment (no traversal), verifies zero SHA-256 image overlap between queries and candidates, and evaluates `image_only`, `text_only`, and `hybrid_v1` (`Recall@K`, `Precision@K`, `MRR`, failure cases).
 
 ### 4.6 Missing-Signal vs. Measured-Zero Scoring Behavior
 
 - `scoreMatchCandidate` distinguishes **`textSimilarity = null`** (unavailable text embedding -> `text` weight `0.45` excluded from normalization, `"text_similarity"` added to `missingSignals`, `scores.textScore = 0` for DB compatibility) from **measured `textSimilarity = 0`** (two orthogonal text embeddings -> `text` weight `0.45` included, `"text_similarity"` absent from `missingSignals`).
 - In the persisted `IMAGE_ONLY` saturation test (`0.526`), both reports had active `TEXT` embeddings, so similarity enrichment measured `textSimilarity = 0` (`(0*0.45 + 1.0*0.20 + 1.0*0.15 + 1.0*0.10 + 1.0*0.05) / 0.95 = 0.526`). In the standalone test (`0.975`), `textSimilarity` was explicitly `null` (`(0.95*0.20 + 1.0*0.15 + 1.0*0.05) / 0.40 = 0.975`). Both behaviors are verified by unit and PostgreSQL integration tests.
+
+### 4.7 Model Training Decision & Score Calibration
+
+- **Decision (Retain Pretrained Models)**: Retain `sentence-transformers/all-MiniLM-L6-v2` (384-dim) and `openai/clip-vit-base-patch32` (512-dim) with structured metadata + hybrid reranking rather than fine-tuning on synthetic data. Fine-tuning without a large, legally licensed corpus of paired lost-and-found smartphone photographs risks overfitting to synthetic renders and degrading open-vocabulary generalization.
+- **Future Fine-Tuning Requirements**: Contrastive / triplet fine-tuning (e.g., LoRA on CLIP vision projection + bi-encoder hard negatives) requires >= 2,000–5,000 verified same-instance lost/found object pairs across diverse lighting, angles, and occlusions, with session-disjoint train/validation/test splits.
+- **Score Calibration**: `relevanceScore` (`[0, 1]`) is a **heuristic weighted ranking score**, *not* a statistically calibrated probability. Frontend surfaces label it `"Match Relevance Score"` / `"Match Score"` rather than `"Confidence"`. Calibration (e.g., Platt scaling / isotonic regression) requires labeled production match outcomes (`CLAIM_APPROVED` vs `DISMISSED`).
 
 ## 5. REST Endpoints (`/api/v1`)
 
@@ -114,3 +121,23 @@ Measured using deterministic synthetic unit vectors (`seed = 20261220`, 20 queri
 | `GET` | `/api/v1/reports/:id/matches` | List matches associated with an owned report. |
 | `POST` | `/api/v1/reports/:id/matches/refresh` | Trigger controlled reprocessing for an owned `OPEN` report. |
 | `POST` | `/api/v1/reports/reembed` | (`MODERATOR`/`ADMIN`) Resumable batch re-embedding (`batchSize`, `modality`). |
+
+## 6. AI Matching Operations Guide
+
+- **Build, Typecheck & Lint**: `pnpm build && pnpm typecheck && pnpm lint`
+- **Unit & PostgreSQL Integration Tests**:
+  - `pnpm --filter @lostloop/shared test`
+  - `pnpm --filter @lostloop/api test`
+  - `pnpm --filter @lostloop/web test`
+  - `.\services\ai\.venv\Scripts\python.exe -m pytest services\ai\tests -v`
+- **Synthetic Model Evaluation (120 queries / 520 candidates)**:
+  - `PYTHONPATH=services/ai .\services\ai\.venv\Scripts\python.exe -m eval.run_eval`
+- **Live PostgreSQL Retrieval & HNSW Tuning Benchmarks**:
+  - `pnpm --filter @lostloop/api exec tsx src/eval/run-pgvector-eval.ts`
+  - `pnpm --filter @lostloop/api exec tsx src/eval/run-hnsw-tuning.ts`
+- **User-Provided Real-Photograph Evaluation**:
+  - `PYTHONPATH=services/ai .\services\ai\.venv\Scripts\python.exe -m eval.real_photo_eval --manifest path/to/manifest.json`
+- **Model Upgrade & Recovery**:
+  - Deploy new model version in `services/ai`, then invoke `POST /api/v1/reports/reembed` (`{ "batchSize": 25, "modality": "TEXT" | "IMAGE" | "BOTH" }`) repeatedly until `scanned: 0`. Failed reports leave prior `is_active = TRUE` rows intact and can be retried safely without emitting duplicate notifications.
+- **High-Scale Roadmap (>25k Open Reports)**:
+  - If open reports exceed ~25k–50k, denormalize `category`, `report_type`, and `status` onto `report_embedding_versions` (or partition partial HNSW indexes by category) to eliminate post-filter HNSW recall loss.

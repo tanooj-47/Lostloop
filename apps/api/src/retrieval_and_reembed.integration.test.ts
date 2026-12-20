@@ -123,10 +123,15 @@ describe("Phase 8.1 Multimodal Retrieval Unit Tests", () => {
 describe("Phase 8.1 Multimodal Retrieval & Safe Re-embedding Integration (PostgreSQL + pgvector)", () => {
   const app = createApp();
 
+  let sharedFinder: { userId: string; token: string };
+  let sharedOwner: { userId: string; token: string };
+
   beforeAll(async () => {
     await runMigrations();
     setEmailProvider(emailProvider);
     await getPool().query("DELETE FROM users WHERE email LIKE 'retrieval-test-%@lostloop.local'");
+    sharedFinder = await createVerifiedUser(app, "shared-finder");
+    sharedOwner = await createVerifiedUser(app, "shared-owner");
   });
 
   afterAll(async () => {
@@ -875,8 +880,8 @@ describe("Phase 8.1 Multimodal Retrieval & Safe Re-embedding Integration (Postgr
     };
     setAiClient(ai);
 
-    const finder = await createVerifiedUser(app, "nulltext-finder");
-    const owner = await createVerifiedUser(app, "nulltext-owner");
+    const finder = sharedFinder;
+    const owner = sharedOwner;
     const pool = getPool();
 
     const foundRes = await request(app)
@@ -951,5 +956,245 @@ describe("Phase 8.1 Multimodal Retrieval & Safe Re-embedding Integration (Postgr
     expect(rowRes.rows[0]!.missing_signals).toContain("text_similarity");
     // Available weights: image(0.20) + category(0.15) + temporal(0.05) = 0.40 -> 0.40 / 0.40 = 1.0
     expect(Number(rowRes.rows[0]!.relevance_score)).toBe(1);
+  });
+
+  it("proves reverse TEXT_ONLY discovery when imageCandidateLimit=50 is saturated, and excludes inactive/STAGED/FAILED embeddings", async () => {
+    const ai: AiClient = {
+      async embedText(input) {
+        const text = `${input.title} ${input.description}`.toLowerCase();
+        const vec = text.includes("fountain pen")
+          ? makeUnitVec(384, [80, 81, 82])
+          : makeUnitVec(384, [300, 301, 302]);
+        return {
+          provider: "test_minilm",
+          model: "sentence-transformers/all-MiniLM-L6-v2",
+          modelVersion: "v1",
+          dimensions: 384,
+          vector: vec,
+        };
+      },
+      async embedImage() {
+        return {
+          provider: "test_clip",
+          model: "openai/clip-vit-base-patch32",
+          modelVersion: "v1",
+          dimensions: 512,
+          vector: makeUnitVec(512, [90, 91, 92]),
+        };
+      },
+    };
+    setAiClient(ai);
+
+    const finder = sharedFinder;
+    const owner = sharedOwner;
+    const pool = getPool();
+
+    // Insert 55 FOUND distractors in BOOKS with moderate IMAGE match (cos ~0.577) and orthogonal TEXT
+    const distImgVec = makeUnitVec(512, [90]);
+    const distImgLiteral = JSON.stringify(distImgVec);
+    for (let i = 0; i < 55; i++) {
+      const dRes = await pool.query<{ id: string }>(
+        `INSERT INTO item_reports (
+           user_id, report_type, title, description, category, item_color,
+           location_description, incident_date, status
+         )
+         VALUES ($1, 'FOUND', $2, 'Unrelated visual distractor', 'BOOKS', 'Red', 'Library', '2026-12-18', 'OPEN')
+         RETURNING id`,
+        [finder.userId, `Visual distractor #${i}`],
+      );
+      await stageAndActivateEmbedding({
+        reportId: dRes.rows[0]!.id,
+        modality: "IMAGE",
+        provider: "test_clip",
+        model: "openai/clip-vit-base-patch32",
+        modelVersion: "v1",
+        dimensions: 512,
+        contentHash: `txt-dist-img-${i}`,
+        vector: distImgVec,
+        vectorLiteral: distImgLiteral,
+      });
+    }
+
+    // Insert an INACTIVE / STAGED / FAILED report that MUST NEVER be retrieved
+    const excludedRes = await pool.query<{ id: string }>(
+      `INSERT INTO item_reports (
+         user_id, report_type, title, description, category, item_color,
+         location_description, incident_date, status
+       )
+       VALUES ($1, 'FOUND', 'Excluded fountain pen', 'Should never appear', 'BOOKS', 'Black', 'Library', '2026-12-18', 'OPEN')
+       RETURNING id`,
+      [finder.userId],
+    );
+    const excludedId = excludedRes.rows[0]!.id;
+    await pool.query(
+      `INSERT INTO report_embedding_versions (
+         report_id, modality, provider, model, model_version, dimensions,
+         content_hash, vector_data, status, is_active
+       )
+       VALUES
+         ($1, 'TEXT', 'test_minilm', 'sentence-transformers/all-MiniLM-L6-v2', 'v1', 384, 'ex-staged', $2::vector, 'STAGED', FALSE),
+         ($1, 'IMAGE', 'test_clip', 'openai/clip-vit-base-patch32', 'v1', 512, 'ex-failed', $3::vector, 'FAILED', FALSE)`,
+      [
+        excludedId,
+        JSON.stringify(makeUnitVec(384, [80, 81, 82])),
+        JSON.stringify(makeUnitVec(512, [90, 91, 92])),
+      ],
+    );
+
+    // Create target FOUND report with strong TEXT match [80,81,82] and orthogonal IMAGE [250,251,252]
+    const targetFoundRes = await request(app)
+      .post("/api/v1/reports")
+      .set("Authorization", `Bearer ${finder.token}`)
+      .send({
+        reportType: "FOUND",
+        title: "Black fountain pen",
+        description: "Found a black fountain pen in the reading room",
+        category: "BOOKS",
+        itemColor: "Black",
+        locationDescription: "Reading Room",
+        incidentDate: "2026-12-18",
+      });
+    expect(targetFoundRes.status).toBe(201);
+    const targetFoundId = targetFoundRes.body.data.id as string;
+
+    await stageAndActivateEmbedding({
+      reportId: targetFoundId,
+      modality: "TEXT",
+      provider: "test_minilm",
+      model: "sentence-transformers/all-MiniLM-L6-v2",
+      modelVersion: "v1",
+      dimensions: 384,
+      contentHash: "pen-text",
+      vector: makeUnitVec(384, [80, 81, 82]),
+      vectorLiteral: JSON.stringify(makeUnitVec(384, [80, 81, 82])),
+    });
+    await stageAndActivateEmbedding({
+      reportId: targetFoundId,
+      modality: "IMAGE",
+      provider: "test_clip",
+      model: "openai/clip-vit-base-patch32",
+      modelVersion: "v1",
+      dimensions: 512,
+      contentHash: "pen-img-orth",
+      vector: makeUnitVec(512, [250, 251, 252]),
+      vectorLiteral: JSON.stringify(makeUnitVec(512, [250, 251, 252])),
+    });
+
+    // Create LOST report with matching text [80,81,82] and image [90,91,92]
+    const lostRes = await request(app)
+      .post("/api/v1/reports")
+      .set("Authorization", `Bearer ${owner.token}`)
+      .send({
+        reportType: "LOST",
+        title: "Lost black fountain pen",
+        description: "Misplaced my black fountain pen in reading room",
+        category: "BOOKS",
+        itemColor: "Black",
+        locationDescription: "Reading Room",
+        incidentDate: "2026-12-18",
+      });
+    expect(lostRes.status).toBe(201);
+    const lostId = lostRes.body.data.id as string;
+    const lostImgUp = await request(app)
+      .post(`/api/v1/reports/${lostId}/images`)
+      .set("Authorization", `Bearer ${owner.token}`)
+      .attach("images", TINY_PNG, "pen.png");
+    expect(lostImgUp.status).toBe(201);
+
+    await processReportMatching(lostId);
+
+    const retrieval = await retrieveMultimodalCandidates({
+      reportId: lostId,
+      reportType: "LOST",
+      category: "BOOKS",
+      textVectorText: JSON.stringify(makeUnitVec(384, [80, 81, 82])),
+      textDimensions: 384,
+      textModel: "sentence-transformers/all-MiniLM-L6-v2",
+      textModelVersion: "v1",
+      imageVectorText: JSON.stringify(makeUnitVec(512, [90, 91, 92])),
+      imageDimensions: 512,
+      imageModel: "openai/clip-vit-base-patch32",
+      imageModelVersion: "v1",
+    });
+
+    // Path B (image) is saturated by 55 distractors and does NOT contain targetFoundId
+    expect(retrieval.imageCandidates).toHaveLength(50);
+    expect(retrieval.imageCandidates.some((c) => c.id === targetFoundId)).toBe(false);
+
+    // Path A (text) discovers targetFoundId -> tagged TEXT_ONLY
+    expect(retrieval.textCandidates.some((c) => c.id === targetFoundId)).toBe(true);
+    const targetMerged = retrieval.mergedCandidates.find((c) => c.id === targetFoundId);
+    expect(targetMerged?.retrievalSource).toBe("TEXT_ONLY");
+
+    // Inactive/STAGED/FAILED report MUST be excluded from all paths
+    expect(retrieval.textCandidates.some((c) => c.id === excludedId)).toBe(false);
+    expect(retrieval.imageCandidates.some((c) => c.id === excludedId)).toBe(false);
+    expect(retrieval.mergedCandidates.some((c) => c.id === excludedId)).toBe(false);
+
+    // Verify persisted match via API
+    const apiMatches = await request(app)
+      .get(`/api/v1/reports/${lostId}/matches`)
+      .set("Authorization", `Bearer ${owner.token}`);
+    expect(apiMatches.status).toBe(200);
+    const foundMatch = (apiMatches.body.data as Array<{ foundReport: { id: string }; scores: { textScore: number; imageScore: number | null } }>)
+      .find((m) => m.foundReport.id === targetFoundId);
+    expect(foundMatch).toBeDefined();
+    expect(foundMatch!.scores.textScore).toBeCloseTo(1, 3);
+    expect(foundMatch!.scores.imageScore).toBe(0);
+  });
+
+  it("handles concurrent stageAndActivateEmbedding activations safely with exactly one active READY row", async () => {
+    const user = sharedFinder;
+    const pool = getPool();
+    const repRes = await request(app)
+      .post("/api/v1/reports")
+      .set("Authorization", `Bearer ${user.token}`)
+      .send({
+        reportType: "FOUND",
+        title: "Silver wristwatch",
+        description: "Found near pool",
+        category: "ACCESSORIES",
+        locationDescription: "Pool",
+        incidentDate: "2026-12-18",
+      });
+    expect(repRes.status).toBe(201);
+    const reportId = repRes.body.data.id as string;
+
+    // Concurrent activation of two different model versions for the same (reportId, TEXT)
+    const results = await Promise.allSettled([
+      stageAndActivateEmbedding({
+        reportId,
+        modality: "TEXT",
+        provider: "test_minilm",
+        model: "sentence-transformers/all-MiniLM-L6-v2",
+        modelVersion: "v-conc-a",
+        dimensions: 384,
+        contentHash: "conc-a",
+        vector: makeUnitVec(384, [1, 2, 3]),
+        vectorLiteral: JSON.stringify(makeUnitVec(384, [1, 2, 3])),
+      }),
+      stageAndActivateEmbedding({
+        reportId,
+        modality: "TEXT",
+        provider: "test_minilm",
+        model: "sentence-transformers/all-MiniLM-L6-v2",
+        modelVersion: "v-conc-b",
+        dimensions: 384,
+        contentHash: "conc-b",
+        vector: makeUnitVec(384, [4, 5, 6]),
+        vectorLiteral: JSON.stringify(makeUnitVec(384, [4, 5, 6])),
+      }),
+    ]);
+
+    // At least one must succeed; verify DB invariant: exactly 1 active READY row
+    expect(results.some((r) => r.status === "fulfilled")).toBe(true);
+    const activeRows = await pool.query<{ model_version: string; status: string }>(
+      `SELECT model_version, status
+       FROM report_embedding_versions
+       WHERE report_id = $1 AND modality = 'TEXT' AND is_active = TRUE`,
+      [reportId],
+    );
+    expect(activeRows.rows).toHaveLength(1);
+    expect(activeRows.rows[0]!.status).toBe("READY");
   });
 });
