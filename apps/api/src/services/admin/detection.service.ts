@@ -8,23 +8,62 @@ import { getPool } from "../../db/pool.js";
 import { AppError } from "../../errors/app-error.js";
 import { recordAdminAuditLog } from "./audit.service.js";
 
+export const DETECTION_RULE_CODES = [
+  "DUPLICATE_REPORT_FLOOD",
+  "BURST_REPORT_CREATION",
+  "EXCESSIVE_REJECTED_CLAIMS",
+  "BROAD_MULTI_CATEGORY_CLAIMS",
+  "REPEATED_USER_FLAGS",
+  "MANIPULATED_OR_MISLEADING_REPORT",
+] as const;
+
+export type DetectionRuleCode = (typeof DETECTION_RULE_CODES)[number];
+
 export interface DetectionConfig {
   duplicateReportsMin: number;
+  duplicateWindowDays: number;
+  duplicateSimilarityThreshold: number;
   burstWindowMinutes: number;
   burstReportsMin: number;
   rejectedClaimsMin: number;
+  rejectedClaimsWindowDays: number;
   multiCategoryClaims24hMin: number;
   distinctFlagReportersMin: number;
+  flagWindowDays: number;
 }
 
 export const DEFAULT_DETECTION_CONFIG: DetectionConfig = {
   duplicateReportsMin: 3,
+  duplicateWindowDays: 7,
+  duplicateSimilarityThreshold: 0.75,
   burstWindowMinutes: 60,
   burstReportsMin: 5,
   rejectedClaimsMin: 3,
+  rejectedClaimsWindowDays: 30,
   multiCategoryClaims24hMin: 3,
   distinctFlagReportersMin: 2,
+  flagWindowDays: 14,
 };
+
+function tokenizeText(text: string): Set<string> {
+  return new Set(
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]+/g, " ")
+      .split(/\s+/)
+      .filter((t) => t.length >= 2),
+  );
+}
+
+function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let intersection = 0;
+  for (const token of a) {
+    if (b.has(token)) intersection += 1;
+  }
+  const union = a.size + b.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}
 
 interface AlertCandidate {
   ruleCode: string;
@@ -46,194 +85,305 @@ const SUSPICIOUS_PHRASES = [
   "whatsapp me",
 ];
 
-export async function runSuspiciousActivityScan(
-  actor?: { userId: string; role: UserRole },
-  configOverrides?: Partial<DetectionConfig>,
-): Promise<{ scannedRules: number; alertsCreated: number }> {
-  const cfg: DetectionConfig = { ...DEFAULT_DETECTION_CONFIG, ...configOverrides };
+export async function runDetectionRules(options?: {
+  ruleCodes?: DetectionRuleCode[];
+  targetUserId?: string | null;
+  targetReportId?: string | null;
+  actor?: { userId: string; role: UserRole };
+  configOverrides?: Partial<DetectionConfig>;
+}): Promise<{ scannedRules: number; alertsCreated: number }> {
+  const cfg: DetectionConfig = { ...DEFAULT_DETECTION_CONFIG, ...options?.configOverrides };
+  const activeRules = new Set<DetectionRuleCode>(
+    options?.ruleCodes && options.ruleCodes.length > 0 ? options.ruleCodes : DETECTION_RULE_CODES,
+  );
+  const targetUserId = options?.targetUserId ?? null;
+  const targetReportId = options?.targetReportId ?? null;
   const pool = getPool();
   const candidates: AlertCandidate[] = [];
 
-  // Rule 1: Duplicate or near-duplicate reports by same user within 7 days
-  const dupRes = await pool.query<{
-    user_id: string;
-    norm_title: string;
-    cnt: string;
-    sample_report_id: string;
-  }>(
-    `SELECT user_id, LOWER(TRIM(title)) AS norm_title, COUNT(*)::text AS cnt,
-            (ARRAY_AGG(id ORDER BY created_at DESC))[1] AS sample_report_id
-     FROM item_reports
-     WHERE deleted_at IS NULL AND created_at >= NOW() - INTERVAL '7 days'
-     GROUP BY user_id, LOWER(TRIM(title))
-     HAVING COUNT(*) >= $1`,
-    [cfg.duplicateReportsMin],
-  );
-  for (const r of dupRes.rows) {
-    candidates.push({
-      ruleCode: "DUPLICATE_REPORT_FLOOD",
-      severity: "MEDIUM",
-      dedupeKey: `dup:${r.user_id}:${r.norm_title.slice(0, 64)}`,
-      targetUserId: r.user_id,
-      targetReportId: r.sample_report_id,
-      title: "Repeated identical report submissions",
-      explanation: `User submitted ${r.cnt} reports with identical normalized title "${r.norm_title}" within 7 days (threshold >= ${cfg.duplicateReportsMin}).`,
-      evidence: { count: Number(r.cnt), normalizedTitle: r.norm_title, threshold: cfg.duplicateReportsMin },
-    });
+  // Rule 1: Same-owner, same-category duplicate or high-similarity reports within 7 days
+  if (activeRules.has("DUPLICATE_REPORT_FLOOD")) {
+    const dupParams: unknown[] = [cfg.duplicateWindowDays];
+    const userClause = targetUserId
+      ? (dupParams.push(targetUserId), `AND user_id = $${dupParams.length}`)
+      : "";
+    const recentRes = await pool.query<{
+      id: string;
+      user_id: string;
+      category: string;
+      title: string;
+      description: string;
+    }>(
+      `SELECT id, user_id, category, title, description
+       FROM item_reports
+       WHERE deleted_at IS NULL
+         AND moderation_status NOT IN ('REJECTED', 'REMOVED')
+         AND created_at >= NOW() - ($1::int * INTERVAL '1 day')
+         ${userClause}
+       ORDER BY created_at DESC`,
+      dupParams,
+    );
+
+    const byOwnerCategory = new Map<string, Array<(typeof recentRes.rows)[number]>>();
+    for (const row of recentRes.rows) {
+      const key = `${row.user_id}:${row.category}`;
+      const list = byOwnerCategory.get(key) ?? [];
+      list.push(row);
+      byOwnerCategory.set(key, list);
+    }
+
+    for (const [ownerCatKey, items] of byOwnerCategory.entries()) {
+      if (items.length < cfg.duplicateReportsMin) continue;
+      const visited = new Set<string>();
+      for (const anchor of items) {
+        if (visited.has(anchor.id)) continue;
+        const anchorNormTitle = anchor.title.trim().toLowerCase();
+        const anchorTokens = tokenizeText(`${anchor.title} ${anchor.description}`);
+        const cluster = [anchor];
+        for (const other of items) {
+          if (other.id === anchor.id) continue;
+          const otherNormTitle = other.title.trim().toLowerCase();
+          const exactTitle = anchorNormTitle.length > 0 && anchorNormTitle === otherNormTitle;
+          const sim = jaccardSimilarity(
+            anchorTokens,
+            tokenizeText(`${other.title} ${other.description}`),
+          );
+          if (exactTitle || (anchorTokens.size >= 2 && sim >= cfg.duplicateSimilarityThreshold)) {
+            cluster.push(other);
+          }
+        }
+        if (cluster.length >= cfg.duplicateReportsMin) {
+          for (const m of cluster) visited.add(m.id);
+          const [ownerId, category] = ownerCatKey.split(":");
+          candidates.push({
+            ruleCode: "DUPLICATE_REPORT_FLOOD",
+            severity: "MEDIUM",
+            dedupeKey: `dup:${ownerId}:${category}:${anchorNormTitle.slice(0, 64)}`,
+            targetUserId: ownerId!,
+            targetReportId: anchor.id,
+            title: "Repeated similar reports in same category by same user",
+            explanation: `Same account submitted ${cluster.length} matching or high-similarity ${category} reports ("${anchorNormTitle}") within ${cfg.duplicateWindowDays} days (threshold >= ${cfg.duplicateReportsMin}).`,
+            evidence: {
+              count: cluster.length,
+              category,
+              normalizedTitle: anchorNormTitle,
+              windowDays: cfg.duplicateWindowDays,
+              similarityThreshold: cfg.duplicateSimilarityThreshold,
+              threshold: cfg.duplicateReportsMin,
+            },
+          });
+        }
+      }
+    }
   }
 
   // Rule 2: Excessive report creation burst within short window
-  const burstRes = await pool.query<{
-    user_id: string;
-    cnt: string;
-    latest_report_id: string;
-  }>(
-    `SELECT user_id, COUNT(*)::text AS cnt,
-            (ARRAY_AGG(id ORDER BY created_at DESC))[1] AS latest_report_id
-     FROM item_reports
-     WHERE deleted_at IS NULL
-       AND created_at >= NOW() - ($1::int * INTERVAL '1 minute')
-     GROUP BY user_id
-     HAVING COUNT(*) >= $2`,
-    [cfg.burstWindowMinutes, cfg.burstReportsMin],
-  );
-  for (const r of burstRes.rows) {
-    const dayBucket = new Date().toISOString().slice(0, 10);
-    candidates.push({
-      ruleCode: "BURST_REPORT_CREATION",
-      severity: "HIGH",
-      dedupeKey: `burst:${r.user_id}:${dayBucket}`,
-      targetUserId: r.user_id,
-      targetReportId: r.latest_report_id,
-      title: "Burst report creation detected",
-      explanation: `User created ${r.cnt} reports within ${cfg.burstWindowMinutes} minutes (threshold >= ${cfg.burstReportsMin}).`,
-      evidence: {
-        count: Number(r.cnt),
-        windowMinutes: cfg.burstWindowMinutes,
-        threshold: cfg.burstReportsMin,
-      },
-    });
-  }
-
-  // Rule 3: Repeated rejected claims by same claimant
-  const rejRes = await pool.query<{
-    claimant_user_id: string;
-    cnt: string;
-  }>(
-    `SELECT claimant_user_id, COUNT(*)::text AS cnt
-     FROM claims
-     WHERE status = 'REJECTED'
-     GROUP BY claimant_user_id
-     HAVING COUNT(*) >= $1`,
-    [cfg.rejectedClaimsMin],
-  );
-  for (const r of rejRes.rows) {
-    candidates.push({
-      ruleCode: "EXCESSIVE_REJECTED_CLAIMS",
-      severity: "HIGH",
-      dedupeKey: `rej_claims:${r.claimant_user_id}:${r.cnt}`,
-      targetUserId: r.claimant_user_id,
-      targetReportId: null,
-      title: "Repeated rejected ownership claims",
-      explanation: `Account has ${r.cnt} rejected ownership claims (threshold >= ${cfg.rejectedClaimsMin}). Requires human review before any restriction.`,
-      evidence: { rejectedCount: Number(r.cnt), threshold: cfg.rejectedClaimsMin },
-    });
-  }
-
-  // Rule 4: Claims against multiple unrelated categories within 24 hours
-  const multiCatRes = await pool.query<{
-    claimant_user_id: string;
-    cat_count: string;
-    claim_count: string;
-  }>(
-    `SELECT c.claimant_user_id,
-            COUNT(DISTINCT r.category)::text AS cat_count,
-            COUNT(*)::text AS claim_count
-     FROM claims c
-     INNER JOIN item_reports r ON r.id = c.report_id
-     WHERE c.submitted_at >= NOW() - INTERVAL '24 hours'
-     GROUP BY c.claimant_user_id
-     HAVING COUNT(DISTINCT r.category) >= $1`,
-    [cfg.multiCategoryClaims24hMin],
-  );
-  for (const r of multiCatRes.rows) {
-    const dayBucket = new Date().toISOString().slice(0, 10);
-    candidates.push({
-      ruleCode: "UNRELATED_MULTI_CATEGORY_CLAIMS",
-      severity: "MEDIUM",
-      dedupeKey: `multicat:${r.claimant_user_id}:${dayBucket}`,
-      targetUserId: r.claimant_user_id,
-      targetReportId: null,
-      title: "Claims across unrelated item categories in 24h",
-      explanation: `User submitted ${r.claim_count} claims across ${r.cat_count} distinct categories in 24 hours (threshold >= ${cfg.multiCategoryClaims24hMin}).`,
-      evidence: {
-        distinctCategories: Number(r.cat_count),
-        claimsIn24h: Number(r.claim_count),
-        threshold: cfg.multiCategoryClaims24hMin,
-      },
-    });
-  }
-
-  // Rule 5: Accounts or reports flagged by multiple distinct users
-  const flagRes = await pool.query<{
-    target_user_id: string;
-    target_report_id: string;
-    reporter_count: string;
-  }>(
-    `SELECT target_user_id,
-            (ARRAY_AGG(target_report_id ORDER BY created_at DESC))[1] AS target_report_id,
-            COUNT(DISTINCT reported_by_user_id)::text AS reporter_count
-     FROM moderation_cases
-     WHERE source_type = 'USER_FLAG'
-       AND target_user_id IS NOT NULL
-       AND status IN ('OPEN', 'IN_REVIEW')
-     GROUP BY target_user_id
-     HAVING COUNT(DISTINCT reported_by_user_id) >= $1`,
-    [cfg.distinctFlagReportersMin],
-  );
-  for (const r of flagRes.rows) {
-    candidates.push({
-      ruleCode: "REPEATED_USER_FLAGS",
-      severity: "CRITICAL",
-      dedupeKey: `flags:${r.target_user_id}:${r.reporter_count}`,
-      targetUserId: r.target_user_id,
-      targetReportId: r.target_report_id,
-      title: "Account flagged by multiple distinct users",
-      explanation: `Reports owned by this account received open flags from ${r.reporter_count} distinct users (threshold >= ${cfg.distinctFlagReportersMin}).`,
-      evidence: {
-        distinctReporters: Number(r.reporter_count),
-        threshold: cfg.distinctFlagReportersMin,
-      },
-    });
-  }
-
-  // Rule 6: Potentially manipulated/misleading off-platform payment bait text (LOW investigation indicator)
-  const baitRes = await pool.query<{
-    id: string;
-    user_id: string;
-    title: string;
-    description: string;
-  }>(
-    `SELECT id, user_id, title, description
-     FROM item_reports
-     WHERE deleted_at IS NULL
-       AND moderation_status IN ('APPROVED', 'PENDING_REVIEW')
-       AND created_at >= NOW() - INTERVAL '30 days'`,
-  );
-  for (const r of baitRes.rows) {
-    const combined = `${r.title} ${r.description}`.toLowerCase();
-    const matched = SUSPICIOUS_PHRASES.filter((p) => combined.includes(p));
-    if (matched.length > 0) {
+  if (activeRules.has("BURST_REPORT_CREATION")) {
+    const burstParams: unknown[] = [cfg.burstWindowMinutes, cfg.burstReportsMin];
+    const userClause = targetUserId
+      ? (burstParams.push(targetUserId), `AND user_id = $${burstParams.length}`)
+      : "";
+    const burstRes = await pool.query<{
+      user_id: string;
+      cnt: string;
+      latest_report_id: string;
+    }>(
+      `SELECT user_id, COUNT(*)::text AS cnt,
+              (ARRAY_AGG(id ORDER BY created_at DESC))[1] AS latest_report_id
+       FROM item_reports
+       WHERE deleted_at IS NULL
+         AND created_at >= NOW() - ($1::int * INTERVAL '1 minute')
+         ${userClause}
+       GROUP BY user_id
+       HAVING COUNT(*) >= $2`,
+      burstParams,
+    );
+    for (const r of burstRes.rows) {
+      const dayBucket = new Date().toISOString().slice(0, 10);
       candidates.push({
-        ruleCode: "MANIPULATED_OR_MISLEADING_REPORT",
-        severity: "LOW",
-        dedupeKey: `bait:${r.id}`,
+        ruleCode: "BURST_REPORT_CREATION",
+        severity: "HIGH",
+        dedupeKey: `burst:${r.user_id}:${dayBucket}`,
         targetUserId: r.user_id,
-        targetReportId: r.id,
-        title: "Potentially misleading off-platform payment/contact language",
-        explanation: `Report text matched investigation indicator phrase(s): ${matched.join(", ")}. Surfaced for human review only.`,
-        evidence: { matchedPhrases: matched },
+        targetReportId: r.latest_report_id,
+        title: "Burst report creation detected",
+        explanation: `User created ${r.cnt} non-deleted reports within ${cfg.burstWindowMinutes} minutes (threshold >= ${cfg.burstReportsMin}).`,
+        evidence: {
+          count: Number(r.cnt),
+          windowMinutes: cfg.burstWindowMinutes,
+          threshold: cfg.burstReportsMin,
+        },
       });
+    }
+  }
+
+  // Rule 3: Repeated manually rejected claims by same claimant within configurable window
+  // Excludes PENDING, WITHDRAWN, APPROVED, and auto-closed competing claims.
+  if (activeRules.has("EXCESSIVE_REJECTED_CLAIMS")) {
+    const rejParams: unknown[] = [cfg.rejectedClaimsWindowDays, cfg.rejectedClaimsMin];
+    const userClause = targetUserId
+      ? (rejParams.push(targetUserId), `AND claimant_user_id = $${rejParams.length}`)
+      : "";
+    const rejRes = await pool.query<{
+      claimant_user_id: string;
+      cnt: string;
+    }>(
+      `SELECT claimant_user_id, COUNT(*)::text AS cnt
+       FROM claims
+       WHERE status = 'REJECTED'
+         AND reviewed_at IS NOT NULL
+         AND reviewed_at >= NOW() - ($1::int * INTERVAL '1 day')
+         AND reviewer_notes IS DISTINCT FROM 'Automatically closed because another ownership claim was approved for this item.'
+         ${userClause}
+       GROUP BY claimant_user_id
+       HAVING COUNT(*) >= $2`,
+      rejParams,
+    );
+    for (const r of rejRes.rows) {
+      const dayBucket = new Date().toISOString().slice(0, 10);
+      candidates.push({
+        ruleCode: "EXCESSIVE_REJECTED_CLAIMS",
+        severity: "HIGH",
+        dedupeKey: `rej_claims:${r.claimant_user_id}:${dayBucket}:${r.cnt}`,
+        targetUserId: r.claimant_user_id,
+        targetReportId: null,
+        title: "Repeated rejected ownership claims",
+        explanation: `Account accumulated ${r.cnt} manually rejected ownership claims in the last ${cfg.rejectedClaimsWindowDays} days (threshold >= ${cfg.rejectedClaimsMin}). Requires human review before any restriction.`,
+        evidence: {
+          rejectedCount: Number(r.cnt),
+          windowDays: cfg.rejectedClaimsWindowDays,
+          threshold: cfg.rejectedClaimsMin,
+        },
+      });
+    }
+  }
+
+  // Rule 4: Broad investigation indicator — claims across multiple categories in 24h without linked lost reports
+  if (activeRules.has("BROAD_MULTI_CATEGORY_CLAIMS")) {
+    const multiParams: unknown[] = [cfg.multiCategoryClaims24hMin];
+    const userClause = targetUserId
+      ? (multiParams.push(targetUserId), `AND c.claimant_user_id = $${multiParams.length}`)
+      : "";
+    const multiCatRes = await pool.query<{
+      claimant_user_id: string;
+      cat_count: string;
+      claim_count: string;
+    }>(
+      `SELECT c.claimant_user_id,
+              COUNT(DISTINCT r.category)::text AS cat_count,
+              COUNT(*)::text AS claim_count
+       FROM claims c
+       INNER JOIN item_reports r ON r.id = c.report_id
+       WHERE c.submitted_at >= NOW() - INTERVAL '24 hours'
+         AND c.status <> 'WITHDRAWN'
+         AND c.linked_lost_report_id IS NULL
+         ${userClause}
+       GROUP BY c.claimant_user_id
+       HAVING COUNT(DISTINCT r.category) >= $1`,
+      multiParams,
+    );
+    for (const r of multiCatRes.rows) {
+      const dayBucket = new Date().toISOString().slice(0, 10);
+      candidates.push({
+        ruleCode: "BROAD_MULTI_CATEGORY_CLAIMS",
+        severity: "MEDIUM",
+        dedupeKey: `multicat:${r.claimant_user_id}:${dayBucket}`,
+        targetUserId: r.claimant_user_id,
+        targetReportId: null,
+        title: "Broad multi-category claim pattern (24h)",
+        explanation: `Investigation indicator: account submitted ${r.claim_count} unlinked claims across ${r.cat_count} distinct item categories within 24 hours (threshold >= ${cfg.multiCategoryClaims24hMin}). Does not by itself prove fraud; human review required.`,
+        evidence: {
+          distinctCategories: Number(r.cat_count),
+          claimsIn24h: Number(r.claim_count),
+          threshold: cfg.multiCategoryClaims24hMin,
+        },
+      });
+    }
+  }
+
+  // Rule 5: Distinct reporters flagging an account's reports within window (excludes dismissed/withdrawn)
+  if (activeRules.has("REPEATED_USER_FLAGS")) {
+    const flagParams: unknown[] = [cfg.flagWindowDays, cfg.distinctFlagReportersMin];
+    const userClause = targetUserId
+      ? (flagParams.push(targetUserId), `AND target_user_id = $${flagParams.length}`)
+      : "";
+    const flagRes = await pool.query<{
+      target_user_id: string;
+      target_report_id: string;
+      reporter_count: string;
+    }>(
+      `SELECT target_user_id,
+              (ARRAY_AGG(target_report_id ORDER BY created_at DESC))[1] AS target_report_id,
+              COUNT(DISTINCT reported_by_user_id)::text AS reporter_count
+       FROM moderation_cases
+       WHERE source_type = 'USER_FLAG'
+         AND target_user_id IS NOT NULL
+         AND reported_by_user_id IS NOT NULL
+         AND status IN ('OPEN', 'IN_REVIEW')
+         AND created_at >= NOW() - ($1::int * INTERVAL '1 day')
+         ${userClause}
+       GROUP BY target_user_id
+       HAVING COUNT(DISTINCT reported_by_user_id) >= $2`,
+      flagParams,
+    );
+    for (const r of flagRes.rows) {
+      candidates.push({
+        ruleCode: "REPEATED_USER_FLAGS",
+        severity: "CRITICAL",
+        dedupeKey: `flags:${r.target_user_id}:${r.reporter_count}`,
+        targetUserId: r.target_user_id,
+        targetReportId: r.target_report_id,
+        title: "Account flagged by multiple distinct users",
+        explanation: `Reports owned by this account received active flags from ${r.reporter_count} distinct users within ${cfg.flagWindowDays} days (threshold >= ${cfg.distinctFlagReportersMin}).`,
+        evidence: {
+          distinctReporters: Number(r.reporter_count),
+          windowDays: cfg.flagWindowDays,
+          threshold: cfg.distinctFlagReportersMin,
+        },
+      });
+    }
+  }
+
+  // Rule 6: Deterministic off-platform payment/contact bait phrase indicator
+  if (activeRules.has("MANIPULATED_OR_MISLEADING_REPORT")) {
+    const baitParams: unknown[] = [];
+    const scopeParts: string[] = [];
+    if (targetReportId) {
+      baitParams.push(targetReportId);
+      scopeParts.push(`AND id = $${baitParams.length}`);
+    } else if (targetUserId) {
+      baitParams.push(targetUserId);
+      scopeParts.push(`AND user_id = $${baitParams.length}`);
+    }
+    const baitRes = await pool.query<{
+      id: string;
+      user_id: string;
+      title: string;
+      description: string;
+    }>(
+      `SELECT id, user_id, title, description
+       FROM item_reports
+       WHERE deleted_at IS NULL
+         AND moderation_status IN ('APPROVED', 'PENDING_REVIEW')
+         AND created_at >= NOW() - INTERVAL '30 days'
+         ${scopeParts.join(" ")}`,
+      baitParams,
+    );
+    for (const r of baitRes.rows) {
+      const combined = `${r.title} ${r.description}`.toLowerCase();
+      const matched = SUSPICIOUS_PHRASES.filter((p) => combined.includes(p));
+      if (matched.length > 0) {
+        candidates.push({
+          ruleCode: "MANIPULATED_OR_MISLEADING_REPORT",
+          severity: "LOW",
+          dedupeKey: `bait:${r.id}`,
+          targetUserId: r.user_id,
+          targetReportId: r.id,
+          title: "Off-platform payment or contact bait phrase detected",
+          explanation: `Deterministic text indicator matched phrase(s): ${matched.join(", ")}. Surfaced for human review only.`,
+          evidence: { matchedPhrases: matched },
+        });
+      }
     }
   }
 
@@ -282,15 +432,15 @@ export async function runSuspiciousActivityScan(
       }
     }
 
-    if (actor) {
+    if (options?.actor) {
       await recordAdminAuditLog(client, {
-        actorUserId: actor.userId,
-        actorRole: actor.role,
+        actorUserId: options.actor.userId,
+        actorRole: options.actor.role,
         action: "SUSPICIOUS_ACTIVITY_SCAN",
         targetType: "SUSPICIOUS_ALERT",
-        targetId: actor.userId,
+        targetId: options.actor.userId,
         reason: `Manual suspicious activity scan (${alertsCreated} new alerts)`,
-        metadata: { scannedRules: 6, alertsCreated },
+        metadata: { scannedRules: activeRules.size, alertsCreated },
       });
     }
 
@@ -302,7 +452,14 @@ export async function runSuspiciousActivityScan(
     client.release();
   }
 
-  return { scannedRules: 6, alertsCreated };
+  return { scannedRules: activeRules.size, alertsCreated };
+}
+
+export async function runSuspiciousActivityScan(
+  actor?: { userId: string; role: UserRole },
+  configOverrides?: Partial<DetectionConfig>,
+): Promise<{ scannedRules: number; alertsCreated: number }> {
+  return runDetectionRules({ actor, configOverrides });
 }
 
 export async function listSuspiciousAlerts(filters: {
@@ -509,7 +666,8 @@ export async function updateSuspiciousAlert(
        SET status = $1,
            investigation_notes = $2,
            reviewed_by_user_id = $3,
-           reviewed_at = NOW()
+           reviewed_at = NOW(),
+           resolved_at = CASE WHEN $1::text IN ('RESOLVED', 'DISMISSED') THEN NOW() ELSE resolved_at END
        WHERE id = $4`,
       [input.status, input.notes, actor.userId, alertId],
     );

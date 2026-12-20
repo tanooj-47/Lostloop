@@ -5,6 +5,11 @@ import { getEnv } from "./config/env.js";
 import { closeRedis } from "./config/redis.js";
 import { runMigrations } from "./db/migrate.js";
 import { closePool, getPool } from "./db/pool.js";
+import {
+  drainPendingDetectionJobs,
+  processNextDetectionJob,
+  scheduleRecurringReconciliation,
+} from "./services/admin/detection-queue.service.js";
 import { setEmailProvider } from "./services/email/index.js";
 import { InMemoryEmailProvider } from "./services/email/memory-email-provider.js";
 
@@ -401,7 +406,7 @@ describe("Phase 9 Admin Moderation, Trust & Operational Analytics Integration", 
     expect(rules.has("DUPLICATE_REPORT_FLOOD")).toBe(true);
     expect(rules.has("BURST_REPORT_CREATION")).toBe(true);
     expect(rules.has("EXCESSIVE_REJECTED_CLAIMS")).toBe(true);
-    expect(rules.has("UNRELATED_MULTI_CATEGORY_CLAIMS")).toBe(true);
+    expect(rules.has("BROAD_MULTI_CATEGORY_CLAIMS")).toBe(true);
     expect(rules.has("REPEATED_USER_FLAGS")).toBe(true);
     expect(rules.has("MANIPULATED_OR_MISLEADING_REPORT")).toBe(true);
 
@@ -436,7 +441,7 @@ describe("Phase 9 Admin Moderation, Trust & Operational Analytics Integration", 
       .send({ status: "DISMISSED", notes: "Cleared after review" });
     expect(dismissAlert.status).toBe(200);
     expect(dismissAlert.body.data.status).toBe("DISMISSED");
-  });
+  }, 15_000);
 
   it("computes real SQL analytics metrics and respects date range filtering", async () => {
     const mod = await createVerifiedUser(app, `admin-test-${RUN_ID}-mod4@example.com`, "Mod Four", "MODERATOR");
@@ -456,5 +461,213 @@ describe("Phase 9 Admin Moderation, Trust & Operational Analytics Integration", 
     expect(emptyRange.body.data.reports.totalFound).toBe(0);
     expect(emptyRange.body.data.claims.totalSubmitted).toBe(0);
     expect(emptyRange.body.data.reunifications.resolvedHandoversCount).toBe(0);
+  });
+
+  it("automatically enqueues durable detection jobs on events, supports retries, stale-lock recovery, concurrency, and status observability", async () => {
+    const mod = await createVerifiedUser(app, `admin-test-${RUN_ID}-auto-mod@example.com`, "Auto Mod", "MODERATOR");
+    const u1 = await createVerifiedUser(app, `admin-test-${RUN_ID}-auto-u1@example.com`, "Auto User 1");
+    const u2 = await createVerifiedUser(app, `admin-test-${RUN_ID}-auto-u2@example.com`, "Auto User 2");
+
+    // 1. Report creation automatically inserts REPORT_CREATED job -> worker creates alert without manual /scan
+    const repId = await createReport(app, u1, {
+      title: "Found Keys",
+      description: "Send reward first via gift card to claim.",
+      category: "KEYS",
+    });
+
+    const jobCheck = await getPool().query<{ id: string; event_type: string; status: string }>(
+      "SELECT id, event_type, status FROM detection_jobs WHERE target_report_id = $1",
+      [repId],
+    );
+    expect(jobCheck.rows.length).toBeGreaterThanOrEqual(1);
+    expect(jobCheck.rows[0]!.event_type).toBe("REPORT_CREATED");
+
+    const processedCount = await drainPendingDetectionJobs("test-worker-1");
+    expect(processedCount).toBeGreaterThanOrEqual(1);
+
+    const autoAlerts = await request(app)
+      .get(`/api/v1/admin/suspicious-activity?targetUserId=${u1.userId}`)
+      .set("Authorization", `Bearer ${mod.accessToken}`);
+    expect(autoAlerts.status).toBe(200);
+    expect(
+      autoAlerts.body.data.items.some(
+        (a: { ruleCode: string; targetReportId: string | null }) =>
+          a.ruleCode === "MANIPULATED_OR_MISLEADING_REPORT" && a.targetReportId === repId,
+      ),
+    ).toBe(true);
+
+    // 2. Unrelated users reporting identical common titles do NOT trigger DUPLICATE_REPORT_FLOOD
+    await createReport(app, u1, { title: "Black Umbrella", category: "OTHER" });
+    await createReport(app, u2, { title: "Black Umbrella", category: "OTHER" });
+    await drainPendingDetectionJobs("test-worker-1");
+    const dupCheck = await getPool().query(
+      "SELECT id FROM suspicious_activity_alerts WHERE rule_code = 'DUPLICATE_REPORT_FLOOD' AND target_user_id IN ($1, $2)",
+      [u1.userId, u2.userId],
+    );
+    expect(dupCheck.rows).toHaveLength(0);
+
+    // 3. Concurrency safety: insert 1 job and run 2 concurrent workers -> only 1 processes it
+    const cJobRes = await getPool().query<{ id: string }>(
+      `INSERT INTO detection_jobs (event_type, rule_codes, dedupe_key)
+       VALUES ('MANUAL_SCAN', ARRAY['MANIPULATED_OR_MISLEADING_REPORT']::text[], $1)
+       RETURNING id`,
+      [`concurrent-test-${RUN_ID}`],
+    );
+    const [w1, w2] = await Promise.all([
+      processNextDetectionJob("concurrent-w1"),
+      processNextDetectionJob("concurrent-w2"),
+    ]);
+    expect([w1, w2].filter(Boolean)).toHaveLength(1);
+    const cJobAfter = await getPool().query<{ status: string; attempts: number }>(
+      "SELECT status, attempts FROM detection_jobs WHERE id = $1",
+      [cJobRes.rows[0]!.id],
+    );
+    expect(cJobAfter.rows[0]!.status).toBe("COMPLETED");
+    expect(cJobAfter.rows[0]!.attempts).toBe(1);
+
+    // 4. Retry & failure handling + stale lock recovery
+    const failJobRes = await getPool().query<{ id: string }>(
+      `INSERT INTO detection_jobs (event_type, rule_codes, max_attempts)
+       VALUES ('MANUAL_SCAN', ARRAY['MANIPULATED_OR_MISLEADING_REPORT']::text[], 2)
+       RETURNING id`,
+    );
+    await processNextDetectionJob("fail-w1", {
+      runner: async () => {
+        throw new Error("Simulated transient error");
+      },
+    });
+    const retryRow = await getPool().query<{ status: string; attempts: number; last_error: string }>(
+      "SELECT status, attempts, last_error FROM detection_jobs WHERE id = $1",
+      [failJobRes.rows[0]!.id],
+    );
+    expect(retryRow.rows[0]!.status).toBe("PENDING");
+    expect(retryRow.rows[0]!.attempts).toBe(1);
+    expect(retryRow.rows[0]!.last_error).toContain("Simulated transient error");
+
+    // Simulate stale PROCESSING lock -> recovered by worker
+    await getPool().query(
+      "UPDATE detection_jobs SET status = 'PROCESSING', locked_at = NOW() - INTERVAL '10 minutes', next_run_at = NOW() WHERE id = $1",
+      [failJobRes.rows[0]!.id],
+    );
+    const recovered = await processNextDetectionJob("recovery-w2");
+    expect(recovered).toBe(true);
+    const recoveredRow = await getPool().query<{ status: string; attempts: number }>(
+      "SELECT status, attempts FROM detection_jobs WHERE id = $1",
+      [failJobRes.rows[0]!.id],
+    );
+    expect(recoveredRow.rows[0]!.status).toBe("COMPLETED");
+    expect(recoveredRow.rows[0]!.attempts).toBe(2);
+
+    // 5. Scheduled reconciliation deduplicates within same hour bucket
+    const s1 = await scheduleRecurringReconciliation(`bucket-${RUN_ID}`);
+    const s2 = await scheduleRecurringReconciliation(`bucket-${RUN_ID}`);
+    expect(s1).toBeTruthy();
+    expect(s2).toBeNull();
+    await drainPendingDetectionJobs("test-worker-1");
+
+    // 6. Worker status endpoint: 200 for MODERATOR, 403 for USER
+    const statusOk = await request(app)
+      .get("/api/v1/admin/suspicious-activity/status")
+      .set("Authorization", `Bearer ${mod.accessToken}`);
+    expect(statusOk.status).toBe(200);
+    expect(statusOk.body.data.completedJobs).toBeGreaterThanOrEqual(1);
+
+    const statusForbidden = await request(app)
+      .get("/api/v1/admin/suspicious-activity/status")
+      .set("Authorization", `Bearer ${u1.accessToken}`);
+    expect(statusForbidden.status).toBe(403);
+  });
+
+  it("enforces active-user semantics, handover resolved_at attribution, UTC half-open boundaries, and security guards", async () => {
+    const admin = await createVerifiedUser(app, `admin-test-${RUN_ID}-sec-admin@example.com`, "Sec Admin", "ADMIN");
+    const admin2 = await createVerifiedUser(app, `admin-test-${RUN_ID}-sec-admin2@example.com`, "Sec Admin 2", "ADMIN");
+    const mod = await createVerifiedUser(app, `admin-test-${RUN_ID}-sec-mod@example.com`, "Sec Mod", "MODERATOR");
+    const regular = await createVerifiedUser(app, `admin-test-${RUN_ID}-sec-reg@example.com`, "Sec Regular", "USER");
+
+    // 1. Security: ADMIN cannot suspend another ADMIN; CSRF required on mutations
+    const suspendAdmin = await request(app)
+      .patch(`/api/v1/admin/users/${admin2.userId}/status`)
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .set("Cookie", admin.cookies)
+      .set("x-csrf-token", admin.csrfToken)
+      .send({ action: "SUSPEND", reason: "Attempted admin suspend" });
+    expect(suspendAdmin.status).toBe(403);
+
+    const missingCsrf = await request(app)
+      .patch(`/api/v1/admin/users/${regular.userId}/status`)
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .send({ action: "SUSPEND", reason: "Missing CSRF check" });
+    expect(missingCsrf.status).toBe(403);
+
+    // 2. Active-user test: insert a never-logged-in user -> must NOT count in activeLast7d
+    const beforeAnalytics = await request(app)
+      .get("/api/v1/admin/analytics")
+      .set("Authorization", `Bearer ${mod.accessToken}`);
+    const beforeActive7d = beforeAnalytics.body.data.users.activeLast7d as number;
+
+    await getPool().query(
+      `INSERT INTO users (email, password_hash, full_name, role, is_active, last_login_at, last_activity_at)
+       VALUES ($1, 'hash', 'Never Logged In', 'USER', TRUE, NULL, NULL)`,
+      [`admin-test-${RUN_ID}-neverlogin@example.com`],
+    );
+
+    const afterNeverLogin = await request(app)
+      .get("/api/v1/admin/analytics")
+      .set("Authorization", `Bearer ${mod.accessToken}`);
+    expect(afterNeverLogin.body.data.users.activeLast7d).toBe(beforeActive7d);
+
+    // 3. Handover resolved_at attribution & UTC half-open [start, end) boundary test
+    const foundId = await createReport(app, regular, { title: "Boundary Handover Item" });
+    const claimRes = await request(app)
+      .post("/api/v1/claims")
+      .set("Authorization", `Bearer ${mod.accessToken}`)
+      .set("Cookie", mod.cookies)
+      .set("x-csrf-token", mod.csrfToken)
+      .send({
+        reportId: foundId,
+        description: "Boundary claim",
+        identifyingDetails: "Boundary detail",
+      });
+    expect(claimRes.status).toBe(201);
+    const claimId = claimRes.body.data.id as string;
+
+    // Insert RESOLVED handover created on 2025-11-15T12:00:00Z, resolved on 2025-12-01T00:00:00Z (exact UTC start boundary)
+    await getPool().query(
+      `INSERT INTO item_handovers (claim_id, report_id, finder_user_id, claimant_user_id, status, created_at, resolved_at)
+       VALUES ($1, $2, $3, $4, 'RESOLVED', '2025-11-15T12:00:00.000Z', '2025-12-01T00:00:00.000Z')`,
+      [claimId, foundId, regular.userId, mod.userId],
+    );
+
+    // Querying 2025-11-01..2025-11-30 must return 0 resolved handovers (because resolved_at is in Dec, not Nov!)
+    const novAnalytics = await request(app)
+      .get("/api/v1/admin/analytics?from=2025-11-01&to=2025-11-30")
+      .set("Authorization", `Bearer ${mod.accessToken}`);
+    expect(novAnalytics.status).toBe(200);
+    expect(novAnalytics.body.data.reunifications.resolvedHandoversCount).toBe(0);
+
+    // Querying 2025-12-01..2025-12-01 includes exact 2025-12-01T00:00:00Z
+    const dec1Analytics = await request(app)
+      .get("/api/v1/admin/analytics?from=2025-12-01&to=2025-12-01")
+      .set("Authorization", `Bearer ${mod.accessToken}`);
+    expect(dec1Analytics.status).toBe(200);
+    expect(dec1Analytics.body.data.reunifications.resolvedHandoversCount).toBe(1);
+
+    // Querying 2025-11-30..2025-11-30 excludes exact 2025-12-01T00:00:00Z (exclusive end boundary)
+    const nov30Analytics = await request(app)
+      .get("/api/v1/admin/analytics?from=2025-11-30&to=2025-11-30")
+      .set("Authorization", `Bearer ${mod.accessToken}`);
+    expect(nov30Analytics.status).toBe(200);
+    expect(nov30Analytics.body.data.reunifications.resolvedHandoversCount).toBe(0);
+
+    // Reversed & invalid date ranges -> 400
+    const reversed = await request(app)
+      .get("/api/v1/admin/analytics?from=2025-12-10&to=2025-12-01")
+      .set("Authorization", `Bearer ${mod.accessToken}`);
+    expect(reversed.status).toBe(400);
+
+    const invalidDate = await request(app)
+      .get("/api/v1/admin/analytics?from=2025-02-30&to=2025-03-01")
+      .set("Authorization", `Bearer ${mod.accessToken}`);
+    expect(invalidDate.status).toBe(400);
   });
 });

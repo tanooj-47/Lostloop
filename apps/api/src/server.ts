@@ -5,12 +5,14 @@ import { closeRedis } from "./config/redis.js";
 import { closePool } from "./db/pool.js";
 import { closeMatchingQueue, startMatchingWorker } from "./services/matching/queue.js";
 import { closeNotificationQueue, startNotificationWorker } from "./services/notifications/queue.js";
+import { closeDetectionWorker, startDetectionWorker } from "./services/admin/detection-queue.service.js";
 
 const env = getEnv();
 const app = createApp();
 
 startMatchingWorker();
 startNotificationWorker();
+startDetectionWorker();
 
 const server = app.listen(env.API_PORT, env.API_HOST, () => {
   logger.info(
@@ -37,6 +39,7 @@ async function shutdown(signal: string): Promise<void> {
       await Promise.all([
         closeMatchingQueue(),
         closeNotificationQueue(),
+        closeDetectionWorker(),
         closePool(),
         closeRedis(),
       ]);

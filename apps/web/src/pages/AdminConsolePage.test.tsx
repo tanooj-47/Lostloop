@@ -301,4 +301,154 @@ describe("Phase 9 AdminConsolePage & StaffRoute", () => {
     expect(await screen.findByText("Target User")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Suspend$/i })).not.toBeInTheDocument();
   });
+
+  it("renders Moderation Queue, Suspicious Alerts with worker status, and Audit History tabs", async () => {
+    document.cookie = "lostloop_has_session=1; path=/";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes("/auth/refresh")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: { accessToken: "jwt-admin", expiresInSeconds: 900, user: makeUser("ADMIN") },
+            }),
+          });
+        }
+        if (url.includes("/admin/moderation-queue")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                items: [
+                  {
+                    id: "mc-1",
+                    sourceType: "USER_FLAG",
+                    status: "OPEN",
+                    priority: "HIGH",
+                    targetReportId: "r-100",
+                    targetReportTitle: "Flagged Watch",
+                    targetUserId: "u-owner",
+                    targetUserEmail: "owner@example.com",
+                    reportedByUserId: "u-rep",
+                    reason: "Suspicious listing",
+                    details: {},
+                    assignedToUserId: null,
+                    resolutionNotes: null,
+                    resolvedByUserId: null,
+                    resolvedAt: null,
+                    createdAt: "2026-12-19T10:00:00.000Z",
+                    updatedAt: "2026-12-19T10:00:00.000Z",
+                  },
+                ],
+                pagination: { page: 1, limit: 15, total: 1, totalPages: 1 },
+              },
+            }),
+          });
+        }
+        if (url.includes("/admin/suspicious-activity/status")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                workerRunning: true,
+                pendingJobs: 0,
+                processingJobs: 0,
+                completedJobs: 12,
+                failedJobs: 0,
+                totalRetries: 1,
+                lastSuccessAt: "2026-12-20T12:00:00.000Z",
+                lastFailureAt: null,
+                lastScheduledRunAt: "2026-12-20T12:00:00.000Z",
+                avgProcessingMs: 14,
+              },
+            }),
+          });
+        }
+        if (url.includes("/admin/suspicious-activity")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: { items: [], pagination: { page: 1, limit: 15, total: 0, totalPages: 1 } },
+            }),
+          });
+        }
+        if (url.includes("/admin/audit-logs")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                items: [
+                  {
+                    id: "log-1",
+                    actorUserId: "u-admin",
+                    actorEmail: "admin@example.com",
+                    actorRole: "ADMIN",
+                    action: "REPORT_HIDE",
+                    targetType: "REPORT",
+                    targetId: "r-100",
+                    reason: "Hidden after user flag",
+                    metadata: {},
+                    createdAt: "2026-12-20T11:00:00.000Z",
+                  },
+                ],
+                pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
+              },
+            }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, data: { csrfToken: "csrf" } }),
+        });
+      }),
+    );
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/admin/queue"]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/:tab" element={<AdminConsolePage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Suspicious listing")).toBeInTheDocument();
+    unmount();
+
+    const alertsRender = render(
+      <MemoryRouter initialEntries={["/admin/alerts"]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/:tab" element={<AdminConsolePage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/Completed: 12/i)).toBeInTheDocument();
+    expect(screen.getByText(/No suspicious activity alerts match this filter/i)).toBeInTheDocument();
+    alertsRender.unmount();
+
+    render(
+      <MemoryRouter initialEntries={["/admin/audit"]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/:tab" element={<AdminConsolePage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/Hidden after user flag/i)).toBeInTheDocument();
+  });
 });

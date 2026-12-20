@@ -12,6 +12,7 @@ import {
   runSuspiciousActivityScan,
   updateSuspiciousAlert,
 } from "../../services/admin/detection.service.js";
+import { getDetectionWorkerStatus } from "../../services/admin/detection-queue.service.js";
 import {
   getAdminReportDetail,
   getAdminUserDetail,
@@ -243,6 +244,15 @@ export function createAdminRouter(options?: { rateLimitMax?: number }) {
   );
 
   // Suspicious activity detection & investigation
+  router.get("/suspicious-activity/status", async (req, res, next) => {
+    try {
+      const data = await getDetectionWorkerStatus();
+      sendSuccess(req, res, data);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.post("/suspicious-activity/scan", requireCsrf, sensitiveLimiter, async (req, res, next) => {
     try {
       const data = await runSuspiciousActivityScan(req.auth!);

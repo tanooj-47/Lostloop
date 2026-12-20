@@ -322,7 +322,7 @@ export async function loginUser(input: {
     );
 
     const updatedRes = await client.query<Omit<UserRow, "password_hash">>(
-      `UPDATE users SET last_login_at = NOW() WHERE id = $1 RETURNING ${USER_PROFILE_COLUMNS}`,
+      `UPDATE users SET last_login_at = NOW(), last_activity_at = NOW() WHERE id = $1 RETURNING ${USER_PROFILE_COLUMNS}`,
       [userRow.id],
     );
     const updatedRow = updatedRes.rows[0];

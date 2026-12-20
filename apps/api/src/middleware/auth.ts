@@ -30,10 +30,12 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   try {
     const payload = verifyAccessToken(token);
     const pool = getPool();
-    const result = await pool.query<{ id: string; role: UserRole; is_active: boolean }>(
-      "SELECT id, role, is_active FROM users WHERE id = $1",
-      [payload.sub],
-    );
+    const result = await pool.query<{
+      id: string;
+      role: UserRole;
+      is_active: boolean;
+      last_activity_at: Date | null;
+    }>("SELECT id, role, is_active, last_activity_at FROM users WHERE id = $1", [payload.sub]);
 
     const user = result.rows[0];
     if (!user || !user.is_active) {
@@ -44,6 +46,24 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
         }),
       );
       return;
+    }
+
+    const reqPath = req.originalUrl || req.path || "";
+    const isBackgroundPolling =
+      req.method === "GET" &&
+      (reqPath.startsWith("/api/v1/notifications") || reqPath.startsWith("/api/v1/health"));
+    if (
+      !isBackgroundPolling &&
+      (!user.last_activity_at ||
+        Date.now() - user.last_activity_at.getTime() >= 5 * 60 * 1000)
+    ) {
+      await pool.query(
+        `UPDATE users
+         SET last_activity_at = NOW()
+         WHERE id = $1
+           AND (last_activity_at IS NULL OR last_activity_at < NOW() - INTERVAL '5 minutes')`,
+        [user.id],
+      );
     }
 
     req.auth = {

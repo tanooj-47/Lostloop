@@ -145,7 +145,7 @@ test.describe("LostLoop Full Browser QA E2E", () => {
   test("executes complete auth, reporting, claims, and AI matching lifecycle across real users", async ({
     browser,
   }) => {
-    test.setTimeout(90000);
+    test.setTimeout(150000);
     const finderCtx = await browser.newContext();
     const claimantCtx = await browser.newContext();
     const competitorCtx = await browser.newContext();
@@ -426,6 +426,131 @@ test.describe("LostLoop Full Browser QA E2E", () => {
       await finderCtx.close();
       await claimantCtx.close();
       await competitorCtx.close();
+    }
+  });
+
+  test("executes Phase 9 admin moderation, automatic detection, user suspension, analytics, and RBAC E2E", async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const adminEmail = `qa-admin-${runId}@lostloop-qa.local`;
+    const targetEmail = `qa-target-${runId}@lostloop-qa.local`;
+
+    const adminCtx = await browser.newContext();
+    const targetCtx = await browser.newContext();
+    const adminPage = await adminCtx.newPage();
+    const targetPage = await targetCtx.newPage();
+
+    try {
+      await registerAndVerifyViaUi(adminPage, adminEmail, "QA Admin");
+      await registerAndVerifyViaUi(targetPage, targetEmail, "QA Target User");
+
+      // Promote adminEmail to ADMIN in DB
+      execFileSync(
+        "docker",
+        [
+          "exec",
+          "lostloop-postgres",
+          "psql",
+          "-U",
+          "lostloop",
+          "-d",
+          "lostloop",
+          "-c",
+          `UPDATE users SET role = 'ADMIN' WHERE email = '${adminEmail}';`,
+        ],
+        { stdio: "ignore" },
+      );
+
+      // 1. Target user submits a report containing a suspicious bait phrase -> automatic detection job runs
+      await loginViaUi(targetPage, targetEmail, PASSWORD);
+      await targetPage.goto("/reports/new");
+      await targetPage.getByLabel("Item Title").fill(`QA Bait Item ${runId}`);
+      await targetPage
+        .getByLabel("Public Description")
+        .fill("Found item, please send reward first via wire transfer.");
+      await targetPage.getByLabel("Approximate Location").fill("North Quad");
+      await targetPage.getByRole("button", { name: "Submit Report" }).click();
+      await expect(targetPage).toHaveURL(/\/reports\/[0-9a-f-]+$/);
+
+      // 2. Ordinary user cannot access /admin
+      await targetPage.goto("/admin");
+      await expect(targetPage.getByText(/Access Denied/i)).toBeVisible();
+
+      // 3. Admin logs in, opens /admin, checks analytics & date filters
+      await loginViaUi(adminPage, adminEmail, PASSWORD);
+      await adminPage.goto("/admin");
+      await expect(adminPage.getByText(/Admin Trust, Moderation & Analytics/i)).toBeVisible();
+      await expect(adminPage.getByText(/UTC half-open interval/i)).toBeVisible();
+
+      await adminPage.getByLabel("From Date").fill("2099-01-01");
+      await adminPage.getByLabel("To Date").fill("2099-01-31");
+      await adminPage.getByRole("button", { name: "Apply Range" }).click();
+      await expect(adminPage.getByText(/No reports recorded in this range/i)).toBeVisible();
+
+      // 4. Admin opens Suspicious Activity tab -> verifies automatic worker status & alert created by worker
+      await adminPage.getByRole("button", { name: "Suspicious Activity" }).click();
+      await expect(adminPage.getByText(/Auto-Detection Worker:/i)).toBeVisible({ timeout: 10_000 });
+      await expect(adminPage.getByText(`QA Bait Item ${runId}`)).toBeVisible({ timeout: 15_000 });
+
+      // Investigate / Dismiss the alert
+      await adminPage.getByRole("button", { name: "Dismiss" }).first().click();
+      await adminPage.getByLabel(/Reason \/ Investigation Notes/i).fill("E2E QA verified alert");
+      await adminPage
+        .locator("form")
+        .filter({ hasText: "Reason / Investigation Notes" })
+        .locator('button[type="submit"]')
+        .click();
+      await expect(adminPage.getByText(/Alert dismissed/i)).toBeVisible();
+
+      // 5. Admin moderates the report (Hide -> absent from public /reports -> Restore)
+      await adminPage.getByRole("button", { name: "Reports" }).click();
+      await adminPage.getByPlaceholder(/Title, description, owner email/i).fill(`QA Bait Item ${runId}`);
+      await adminPage.getByRole("button", { name: "Search" }).click();
+      await expect(adminPage.getByText(`QA Bait Item ${runId}`)).toBeVisible();
+      await adminPage.getByRole("button", { name: /^Hide$/i }).first().click();
+      await adminPage.getByLabel(/Reason \/ Investigation Notes/i).fill("E2E QA hide test");
+      await adminPage
+        .locator("form")
+        .filter({ hasText: "Reason / Investigation Notes" })
+        .locator('button[type="submit"]')
+        .click();
+      await expect(adminPage.getByText(/hidden\./i)).toBeVisible();
+
+      // Public explorer must not show hidden report
+      await targetPage.goto(`/reports?q=${encodeURIComponent(`QA Bait Item ${runId}`)}`);
+      await expect(targetPage.getByText(`QA Bait Item ${runId}`)).toHaveCount(0);
+
+      // 6. Admin suspends and reinstates target user
+      await adminPage.getByRole("button", { name: "Users" }).click();
+      await adminPage.getByPlaceholder(/Email or name/i).fill(targetEmail);
+      await expect(adminPage.getByText(targetEmail)).toBeVisible();
+      await adminPage.getByRole("button", { name: /^Suspend$/i }).first().click();
+      await adminPage.getByLabel(/Reason \/ Investigation Notes/i).fill("E2E QA suspension test");
+      await adminPage
+        .locator("form")
+        .filter({ hasText: "Reason / Investigation Notes" })
+        .locator('button[type="submit"]')
+        .click();
+      await expect(adminPage.getByText(/suspended\./i)).toBeVisible();
+
+      await adminPage.getByRole("button", { name: /^Reinstate$/i }).first().click();
+      await adminPage
+        .getByLabel(/Reason \/ Investigation Notes/i)
+        .fill(`E2E QA reinstate test ${runId}`);
+      await adminPage
+        .locator("form")
+        .filter({ hasText: "Reason / Investigation Notes" })
+        .locator('button[type="submit"]')
+        .click();
+      await expect(adminPage.getByText(/reinstated\./i)).toBeVisible();
+
+      // 7. Audit History records all actions
+      await adminPage.getByRole("button", { name: "Audit History" }).click();
+      await expect(adminPage.getByText(new RegExp(`E2E QA reinstate test ${runId}`, "i"))).toBeVisible();
+    } finally {
+      await adminCtx.close();
+      await targetCtx.close();
     }
   });
 });

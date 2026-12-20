@@ -15,6 +15,7 @@ import { detectValidatedImageType } from "../utils/image-validation.js";
 import { createHandoverForApprovedClaim } from "./handover.service.js";
 import { markMatchClaimSubmitted, resolveMatchesForReport } from "./matching/matching.service.js";
 import { recordNotificationEvent } from "./notifications/notification.service.js";
+import { enqueueDetectionJob, recordDetectionJob } from "./admin/detection-queue.service.js";
 import {
   enqueueNotificationOutbox,
   enqueueNotificationOutboxBatch,
@@ -225,6 +226,7 @@ export async function submitClaim(
 
   let insertedId: string;
   let outboxId: string | null = null;
+  let detectionJobId: string | null = null;
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -255,6 +257,13 @@ export async function submitClaim(
       actionLabel: "Review Ownership Claim",
     });
     outboxId = notif.outboxId;
+    detectionJobId = await recordDetectionJob(client, {
+      eventType: "CLAIM_SUBMITTED",
+      ruleCodes: ["BROAD_MULTI_CATEGORY_CLAIMS"],
+      targetUserId: claimantUserId,
+      targetReportId: report.id,
+      dedupeKey: `claim_submitted:${insertedId}`,
+    });
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK");
@@ -270,6 +279,7 @@ export async function submitClaim(
   }
 
   await enqueueNotificationOutbox(outboxId);
+  await enqueueDetectionJob(detectionJobId);
   await markMatchClaimSubmitted(input.reportId, input.linkedLostReportId);
   return getClaimById(insertedId, { userId: claimantUserId, role: "USER" });
 }
@@ -737,8 +747,20 @@ export async function decideClaim(
       }
     }
 
+    let detectionJobId: string | null = null;
+    if (input.decision === "REJECTED") {
+      detectionJobId = await recordDetectionJob(client, {
+        eventType: "CLAIM_REJECTED",
+        ruleCodes: ["EXCESSIVE_REJECTED_CLAIMS"],
+        targetUserId: claim.claimant_user_id,
+        targetReportId: report.id,
+        dedupeKey: `claim_rejected:${claimId}`,
+      });
+    }
+
     await client.query("COMMIT");
     await enqueueNotificationOutboxBatch(outboxIds);
+    await enqueueDetectionJob(detectionJobId);
     if (input.decision === "APPROVED") {
       await resolveMatchesForReport(report.id);
     }

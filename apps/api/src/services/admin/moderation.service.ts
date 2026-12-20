@@ -16,6 +16,7 @@ import { getPool } from "../../db/pool.js";
 import { AppError } from "../../errors/app-error.js";
 import { resolveMatchesForReport } from "../matching/matching.service.js";
 import { recordAdminAuditLog } from "./audit.service.js";
+import { enqueueDetectionJob, recordDetectionJob } from "./detection-queue.service.js";
 
 function formatDate(v: Date | string): string {
   return v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10);
@@ -79,8 +80,12 @@ export async function flagReportForModeration(
     });
   }
 
+  const client = await pool.connect();
+  let caseId: string;
+  let detectionJobId: string | null = null;
   try {
-    const insertRes = await pool.query<{ id: string }>(
+    await client.query("BEGIN");
+    const insertRes = await client.query<{ id: string }>(
       `INSERT INTO moderation_cases (
          source_type, status, priority, target_report_id, target_user_id,
          reported_by_user_id, reason, details
@@ -95,8 +100,17 @@ export async function flagReportForModeration(
         JSON.stringify({ reportTitle: report.title }),
       ],
     );
-    return getModerationCaseById(insertRes.rows[0]!.id);
+    caseId = insertRes.rows[0]!.id;
+    detectionJobId = await recordDetectionJob(client, {
+      eventType: "REPORT_FLAGGED",
+      ruleCodes: ["REPEATED_USER_FLAGS"],
+      targetUserId: report.user_id,
+      targetReportId: reportId,
+      dedupeKey: `report_flagged:${caseId}`,
+    });
+    await client.query("COMMIT");
   } catch (err) {
+    await client.query("ROLLBACK");
     const pgErr = err as { code?: string; constraint?: string };
     if (pgErr.code === "23505" && pgErr.constraint === "uq_mod_case_open_flag") {
       throw new AppError("You already have an open flag on this report", {
@@ -105,7 +119,12 @@ export async function flagReportForModeration(
       });
     }
     throw err;
+  } finally {
+    client.release();
   }
+
+  void enqueueDetectionJob(detectionJobId);
+  return getModerationCaseById(caseId);
 }
 
 export async function listAdminReports(filters: {

@@ -7,6 +7,7 @@ import {
   type AdminModerationReportItem,
   type AdminUserSummary,
   type AlertSeverity,
+  type DetectionWorkerStatus,
   type ModerationCaseItem,
   type ModerationCaseStatus,
   type ModerationStatus,
@@ -46,7 +47,7 @@ function modStatusTone(status: ModerationStatus): "ok" | "warn" | "error" | "neu
 export function AdminConsolePage() {
   const { tab } = useParams<{ tab?: string }>();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, accessToken } = useAuth();
   const isAdmin = user?.role === "ADMIN";
 
   const activeTab: AdminTab =
@@ -97,6 +98,7 @@ export function AdminConsolePage() {
   const [alertSeverity, setAlertSeverity] = useState<AlertSeverity | "">("");
   const [alertPage, setAlertPage] = useState(1);
   const [alertTotalPages, setAlertTotalPages] = useState(1);
+  const [workerStatus, setWorkerStatus] = useState<DetectionWorkerStatus | null>(null);
 
   // Audit logs state
   const [auditLogs, setAuditLogs] = useState<AdminAuditLogItem[]>([]);
@@ -114,6 +116,7 @@ export function AdminConsolePage() {
   const [actionReason, setActionReason] = useState("");
 
   const loadAnalytics = useCallback(async () => {
+    if (!accessToken) return;
     setBusy(true);
     setError(null);
     try {
@@ -122,6 +125,7 @@ export function AdminConsolePage() {
       if (dateTo) params.set("to", dateTo);
       const data = await apiRequest<AdminAnalyticsOverview>(
         `/admin/analytics${params.toString() ? `?${params.toString()}` : ""}`,
+        { accessToken },
       );
       setAnalytics(data);
     } catch (err) {
@@ -129,9 +133,10 @@ export function AdminConsolePage() {
     } finally {
       setBusy(false);
     }
-  }, [dateFrom, dateTo]);
+  }, [accessToken, dateFrom, dateTo]);
 
   const loadQueue = useCallback(async () => {
+    if (!accessToken) return;
     setBusy(true);
     setError(null);
     try {
@@ -140,7 +145,7 @@ export function AdminConsolePage() {
       const data = await apiRequest<{
         items: ModerationCaseItem[];
         pagination: { totalPages: number };
-      }>(`/admin/moderation-queue?${params.toString()}`);
+      }>(`/admin/moderation-queue?${params.toString()}`, { accessToken });
       setQueueItems(data.items);
       setQueueTotalPages(data.pagination.totalPages);
     } catch (err) {
@@ -148,7 +153,7 @@ export function AdminConsolePage() {
     } finally {
       setBusy(false);
     }
-  }, [queuePage, queueStatus]);
+  }, [accessToken, queuePage, queueStatus]);
 
   const loadReports = useCallback(async () => {
     setBusy(true);
@@ -165,7 +170,7 @@ export function AdminConsolePage() {
       const data = await apiRequest<{
         items: AdminModerationReportItem[];
         pagination: { totalPages: number };
-      }>(`/admin/reports?${params.toString()}`);
+      }>(`/admin/reports?${params.toString()}`, { accessToken });
       setReports(data.items);
       setRepTotalPages(data.pagination.totalPages);
     } catch (err) {
@@ -173,9 +178,10 @@ export function AdminConsolePage() {
     } finally {
       setBusy(false);
     }
-  }, [repPage, repQuery, repModStatus, repCategory]);
+  }, [accessToken, repPage, repQuery, repModStatus, repCategory]);
 
   const loadUsers = useCallback(async () => {
+    if (!accessToken) return;
     setBusy(true);
     setError(null);
     try {
@@ -184,7 +190,7 @@ export function AdminConsolePage() {
       const data = await apiRequest<{
         items: AdminUserSummary[];
         pagination: { totalPages: number };
-      }>(`/admin/users?${params.toString()}`);
+      }>(`/admin/users?${params.toString()}`, { accessToken });
       setUsers(data.items);
       setUserTotalPages(data.pagination.totalPages);
     } catch (err) {
@@ -192,29 +198,35 @@ export function AdminConsolePage() {
     } finally {
       setBusy(false);
     }
-  }, [userPage, userQuery]);
+  }, [accessToken, userPage, userQuery]);
 
   const loadAlerts = useCallback(async () => {
+    if (!accessToken) return;
     setBusy(true);
     setError(null);
     try {
       const params = new URLSearchParams({ page: String(alertPage), limit: "15" });
       if (alertStatus) params.set("status", alertStatus);
       if (alertSeverity) params.set("severity", alertSeverity);
-      const data = await apiRequest<{
-        items: SuspiciousActivityAlertItem[];
-        pagination: { totalPages: number };
-      }>(`/admin/suspicious-activity?${params.toString()}`);
+      const [data, statusData] = await Promise.all([
+        apiRequest<{
+          items: SuspiciousActivityAlertItem[];
+          pagination: { totalPages: number };
+        }>(`/admin/suspicious-activity?${params.toString()}`, { accessToken }),
+        apiRequest<DetectionWorkerStatus>("/admin/suspicious-activity/status", { accessToken }).catch(() => null),
+      ]);
       setAlerts(data.items);
       setAlertTotalPages(data.pagination.totalPages);
+      setWorkerStatus(statusData);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Failed to load alerts.");
     } finally {
       setBusy(false);
     }
-  }, [alertPage, alertStatus, alertSeverity]);
+  }, [accessToken, alertPage, alertStatus, alertSeverity]);
 
   const loadAuditLogs = useCallback(async () => {
+    if (!accessToken) return;
     setBusy(true);
     setError(null);
     try {
@@ -223,7 +235,7 @@ export function AdminConsolePage() {
       const data = await apiRequest<{
         items: AdminAuditLogItem[];
         pagination: { totalPages: number };
-      }>(`/admin/audit-logs?${params.toString()}`);
+      }>(`/admin/audit-logs?${params.toString()}`, { accessToken });
       setAuditLogs(data.items);
       setAuditTotalPages(data.pagination.totalPages);
     } catch (err) {
@@ -231,7 +243,7 @@ export function AdminConsolePage() {
     } finally {
       setBusy(false);
     }
-  }, [auditPage, auditTargetType]);
+  }, [accessToken, auditPage, auditTargetType]);
 
   useEffect(() => {
     setFeedback(null);
@@ -264,6 +276,7 @@ export function AdminConsolePage() {
   };
 
   const openReportDetail = async (reportId: string) => {
+    if (!accessToken) return;
     setBusy(true);
     setError(null);
     try {
@@ -276,7 +289,7 @@ export function AdminConsolePage() {
           reason: string;
           createdAt: string;
         }>;
-      }>(`/admin/reports/${reportId}`);
+      }>(`/admin/reports/${reportId}`, { accessToken });
       setSelectedReport(data);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Failed to inspect report.");
@@ -400,6 +413,9 @@ export function AdminConsolePage() {
               >
                 Reset
               </Button>
+              <span style={{ fontSize: 12, color: "var(--ll-muted)" }}>
+                UTC half-open interval: [from 00:00Z, to+1d 00:00Z)
+              </span>
             </div>
           </Card>
 
@@ -413,14 +429,14 @@ export function AdminConsolePage() {
                 }}
               >
                 <Card>
-                  <CardDescription>Registered Users</CardDescription>
+                  <CardDescription>Registered Users (Period) / Active (Snapshot)</CardDescription>
                   <div style={{ fontSize: 28, fontWeight: 700 }}>{analytics.users.totalRegistered}</div>
                   <div style={{ fontSize: 13, color: "var(--ll-muted)" }}>
                     Active 7d: {analytics.users.activeLast7d} · Suspended: {analytics.users.suspendedCount}
                   </div>
                 </Card>
                 <Card>
-                  <CardDescription>Reports (Lost / Found)</CardDescription>
+                  <CardDescription>Public Reports (Lost / Found in Period)</CardDescription>
                   <div style={{ fontSize: 28, fontWeight: 700 }}>
                     {analytics.reports.totalLost} / {analytics.reports.totalFound}
                   </div>
@@ -429,7 +445,7 @@ export function AdminConsolePage() {
                   </div>
                 </Card>
                 <Card>
-                  <CardDescription>Claims &amp; Reunifications</CardDescription>
+                  <CardDescription>Claims &amp; Reunifications (by resolved_at)</CardDescription>
                   <div style={{ fontSize: 28, fontWeight: 700 }}>
                     {analytics.reunifications.resolvedHandoversCount}
                   </div>
@@ -438,7 +454,7 @@ export function AdminConsolePage() {
                   </div>
                 </Card>
                 <Card>
-                  <CardDescription>Queue &amp; Alerts</CardDescription>
+                  <CardDescription>Current Queue &amp; Alerts (Snapshot)</CardDescription>
                   <div style={{ fontSize: 28, fontWeight: 700 }}>
                     {analytics.moderation.openCasesCount} / {analytics.alerts.openAlertsCount}
                   </div>
@@ -582,6 +598,8 @@ export function AdminConsolePage() {
                               onConfirm: async (reason) => {
                                 await apiRequest(`/admin/moderation-queue/${mc.id}`, {
                                   method: "PATCH",
+                                  accessToken,
+                                  withCsrf: true,
                                   body: { status: "IN_REVIEW", notes: reason },
                                 });
                                 setFeedback("Moderation case marked IN_REVIEW.");
@@ -603,6 +621,8 @@ export function AdminConsolePage() {
                             onConfirm: async (reason) => {
                               await apiRequest(`/admin/moderation-queue/${mc.id}`, {
                                 method: "PATCH",
+                                accessToken,
+                                withCsrf: true,
                                 body: { status: "RESOLVED", notes: reason },
                               });
                               setFeedback("Moderation case resolved.");
@@ -624,6 +644,8 @@ export function AdminConsolePage() {
                             onConfirm: async (reason) => {
                               await apiRequest(`/admin/moderation-queue/${mc.id}`, {
                                 method: "PATCH",
+                                accessToken,
+                                withCsrf: true,
                                 body: { status: "DISMISSED", notes: reason },
                               });
                               setFeedback("Moderation case dismissed.");
@@ -818,6 +840,8 @@ export function AdminConsolePage() {
                               onConfirm: async (reason) => {
                                 await apiRequest(`/admin/reports/${r.id}/moderation`, {
                                   method: "PATCH",
+                                  accessToken,
+                                  withCsrf: true,
                                   body: { action: "HIDE", reason },
                                 });
                                 setFeedback(`Report "${r.title}" hidden.`);
@@ -842,6 +866,8 @@ export function AdminConsolePage() {
                               onConfirm: async (reason) => {
                                 await apiRequest(`/admin/reports/${r.id}/moderation`, {
                                   method: "PATCH",
+                                  accessToken,
+                                  withCsrf: true,
                                   body: { action: "RESTORE", reason },
                                 });
                                 setFeedback(`Report "${r.title}" restored.`);
@@ -865,6 +891,8 @@ export function AdminConsolePage() {
                               onConfirm: async (reason) => {
                                 await apiRequest(`/admin/reports/${r.id}/moderation`, {
                                   method: "PATCH",
+                                  accessToken,
+                                  withCsrf: true,
                                   body: { action: "REMOVE", reason },
                                 });
                                 setFeedback(`Report "${r.title}" removed.`);
@@ -983,6 +1011,8 @@ export function AdminConsolePage() {
                             onConfirm: async (reason) => {
                               await apiRequest(`/admin/users/${u.id}/status`, {
                                 method: "PATCH",
+                                accessToken,
+                                withCsrf: true,
                                 body: { action: "SUSPEND", reason },
                               });
                               setFeedback(`Account ${u.email} suspended.`);
@@ -1004,6 +1034,8 @@ export function AdminConsolePage() {
                             onConfirm: async (reason) => {
                               await apiRequest(`/admin/users/${u.id}/status`, {
                                 method: "PATCH",
+                                accessToken,
+                                withCsrf: true,
                                 body: { action: "REINSTATE", reason },
                               });
                               setFeedback(`Account ${u.email} reinstated.`);
@@ -1095,7 +1127,7 @@ export function AdminConsolePage() {
                   try {
                     const res = await apiRequest<{ scannedRules: number; alertsCreated: number }>(
                       "/admin/suspicious-activity/scan",
-                      { method: "POST" },
+                      { method: "POST", accessToken, withCsrf: true },
                     );
                     setFeedback(
                       `Scan complete: ${res.scannedRules} rules evaluated, ${res.alertsCreated} new alert(s) created.`,
@@ -1113,6 +1145,35 @@ export function AdminConsolePage() {
               </Button>
             </div>
           </CardHeader>
+
+          {workerStatus ? (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 12,
+                padding: "8px 12px",
+                marginBottom: 12,
+                borderRadius: 6,
+                background: "var(--ll-surface-alt, #f8fafc)",
+                fontSize: 12,
+                color: "var(--ll-muted)",
+              }}
+            >
+              <span>
+                Auto-Detection Worker:{" "}
+                <strong>{workerStatus.workerRunning ? "Running" : "Idle / On-Demand"}</strong>
+              </span>
+              <span>Pending: {workerStatus.pendingJobs}</span>
+              <span>Processing: {workerStatus.processingJobs}</span>
+              <span>Completed: {workerStatus.completedJobs}</span>
+              <span>Failed: {workerStatus.failedJobs}</span>
+              <span>Retries: {workerStatus.totalRetries}</span>
+              {workerStatus.lastSuccessAt ? (
+                <span>Last Success: {new Date(workerStatus.lastSuccessAt).toLocaleString()}</span>
+              ) : null}
+            </div>
+          ) : null}
 
           {alerts.length === 0 ? (
             <p>No suspicious activity alerts match this filter.</p>
@@ -1161,6 +1222,8 @@ export function AdminConsolePage() {
                               onConfirm: async (reason) => {
                                 await apiRequest(`/admin/suspicious-activity/${a.id}`, {
                                   method: "PATCH",
+                                  accessToken,
+                                  withCsrf: true,
                                   body: { status: "UNDER_REVIEW", notes: reason },
                                 });
                                 setFeedback("Alert marked UNDER_REVIEW.");
@@ -1182,6 +1245,8 @@ export function AdminConsolePage() {
                             onConfirm: async (reason) => {
                               await apiRequest(`/admin/suspicious-activity/${a.id}`, {
                                 method: "PATCH",
+                                accessToken,
+                                withCsrf: true,
                                 body: { status: "RESOLVED", notes: reason },
                               });
                               setFeedback("Alert resolved.");
@@ -1203,6 +1268,8 @@ export function AdminConsolePage() {
                             onConfirm: async (reason) => {
                               await apiRequest(`/admin/suspicious-activity/${a.id}`, {
                                 method: "PATCH",
+                                accessToken,
+                                withCsrf: true,
                                 body: { status: "DISMISSED", notes: reason },
                               });
                               setFeedback("Alert dismissed.");

@@ -389,6 +389,7 @@ export interface AdminUserSummary {
   claimCount: number;
   openAlertsCount: number;
   lastLoginAt: string | null;
+  lastActivityAt?: string | null;
   createdAt: string;
 }
 
@@ -407,8 +408,22 @@ export interface SuspiciousActivityAlertItem {
   investigationNotes: string | null;
   reviewedByUserId: string | null;
   reviewedAt: string | null;
+  resolvedAt?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DetectionWorkerStatus {
+  workerRunning: boolean;
+  pendingJobs: number;
+  processingJobs: number;
+  completedJobs: number;
+  failedJobs: number;
+  totalRetries: number;
+  lastSuccessAt: string | null;
+  lastFailureAt: string | null;
+  lastScheduledRunAt: string | null;
+  avgProcessingMs: number | null;
 }
 
 export interface AdminAuditLogItem {
@@ -425,15 +440,18 @@ export interface AdminAuditLogItem {
 }
 
 export interface AdminAnalyticsOverview {
+  timezone?: "UTC";
   dateRange: {
     from: string | null;
     to: string | null;
+    intervalSemantics?: "HALF_OPEN_UTC";
   };
   users: {
     totalRegistered: number;
     activeLast7d: number;
     activeLast30d: number;
     suspendedCount: number;
+    currentlyEligibleCount?: number;
   };
   reports: {
     totalLost: number;
@@ -441,6 +459,7 @@ export interface AdminAnalyticsOverview {
     openCount: number;
     pendingReturnCount: number;
     closedCount: number;
+    rejectedCount?: number;
     moderatedHiddenOrRemovedCount: number;
     flaggedCount: number;
   };
@@ -459,10 +478,16 @@ export interface AdminAnalyticsOverview {
     openCasesCount: number;
     inReviewCasesCount: number;
     resolvedCasesCount: number;
+    dismissedCasesCount?: number;
     avgResolutionHours: number | null;
   };
   alerts: {
     openAlertsCount: number;
+    underReviewAlertsCount?: number;
+    createdInRangeCount?: number;
+    resolvedInRangeCount?: number;
+    dismissedInRangeCount?: number;
+    avgResolutionHours?: number | null;
     bySeverity: Record<AlertSeverity, number>;
   };
   distributions: {

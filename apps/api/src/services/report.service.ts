@@ -14,6 +14,7 @@ import { AppError } from "../errors/app-error.js";
 import { detectValidatedImageType } from "../utils/image-validation.js";
 import { resolveMatchesForReport } from "./matching/matching.service.js";
 import { enqueueReportMatching } from "./matching/queue.js";
+import { enqueueDetectionJob, recordDetectionJob } from "./admin/detection-queue.service.js";
 import { getStorageProvider } from "./storage/index.js";
 
 interface ReportRow {
@@ -151,54 +152,80 @@ export async function createReport(
   const hasCoords =
     typeof input.approximateLat === "number" && typeof input.approximateLng === "number";
 
-  const res = await pool.query<ReportRow>(
-    `INSERT INTO item_reports (
-       user_id, report_type, title, description, category,
-       item_brand, item_color, item_identifiers, location_description,
-       approximate_location, incident_date
-     )
-     VALUES (
-       $1, $2, $3, $4, $5,
-       $6, $7, $8, $9,
-       ${hasCoords ? "ST_SetSRID(ST_MakePoint($11, $10), 4326)::geography" : "NULL"},
-       $${hasCoords ? "12" : "10"}
-     )
-     RETURNING id, user_id, report_type, title, description, category,
-               item_brand, item_color, item_identifiers, location_description,
-               incident_date, status, created_at, updated_at`,
-    hasCoords
-      ? [
-          userId,
-          input.reportType,
-          input.title.trim(),
-          input.description.trim(),
-          input.category,
-          input.itemBrand ? input.itemBrand.trim() : null,
-          input.itemColor ? input.itemColor.trim() : null,
-          input.itemIdentifiers ? input.itemIdentifiers.trim() : null,
-          input.locationDescription.trim(),
-          input.approximateLat,
-          input.approximateLng,
-          input.incidentDate,
-        ]
-      : [
-          userId,
-          input.reportType,
-          input.title.trim(),
-          input.description.trim(),
-          input.category,
-          input.itemBrand ? input.itemBrand.trim() : null,
-          input.itemColor ? input.itemColor.trim() : null,
-          input.itemIdentifiers ? input.itemIdentifiers.trim() : null,
-          input.locationDescription.trim(),
-          input.incidentDate,
-        ],
-  );
+  const client = await pool.connect();
+  let row: ReportRow | undefined;
+  let detectionJobId: string | null = null;
+  try {
+    await client.query("BEGIN");
+    const res = await client.query<ReportRow>(
+      `INSERT INTO item_reports (
+         user_id, report_type, title, description, category,
+         item_brand, item_color, item_identifiers, location_description,
+         approximate_location, incident_date
+       )
+       VALUES (
+         $1, $2, $3, $4, $5,
+         $6, $7, $8, $9,
+         ${hasCoords ? "ST_SetSRID(ST_MakePoint($11, $10), 4326)::geography" : "NULL"},
+         $${hasCoords ? "12" : "10"}
+       )
+       RETURNING id, user_id, report_type, title, description, category,
+                 item_brand, item_color, item_identifiers, location_description,
+                 incident_date, status, created_at, updated_at`,
+      hasCoords
+        ? [
+            userId,
+            input.reportType,
+            input.title.trim(),
+            input.description.trim(),
+            input.category,
+            input.itemBrand ? input.itemBrand.trim() : null,
+            input.itemColor ? input.itemColor.trim() : null,
+            input.itemIdentifiers ? input.itemIdentifiers.trim() : null,
+            input.locationDescription.trim(),
+            input.approximateLat,
+            input.approximateLng,
+            input.incidentDate,
+          ]
+        : [
+            userId,
+            input.reportType,
+            input.title.trim(),
+            input.description.trim(),
+            input.category,
+            input.itemBrand ? input.itemBrand.trim() : null,
+            input.itemColor ? input.itemColor.trim() : null,
+            input.itemIdentifiers ? input.itemIdentifiers.trim() : null,
+            input.locationDescription.trim(),
+            input.incidentDate,
+          ],
+    );
 
-  const row = res.rows[0];
-  if (!row) {
-    throw new Error("Failed to create report");
+    row = res.rows[0];
+    if (!row) {
+      throw new Error("Failed to create report");
+    }
+
+    detectionJobId = await recordDetectionJob(client, {
+      eventType: "REPORT_CREATED",
+      ruleCodes: [
+        "DUPLICATE_REPORT_FLOOD",
+        "BURST_REPORT_CREATION",
+        "MANIPULATED_OR_MISLEADING_REPORT",
+      ],
+      targetUserId: userId,
+      targetReportId: row.id,
+      dedupeKey: `report_created:${row.id}`,
+    });
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
   }
+
+  void enqueueDetectionJob(detectionJobId);
   void enqueueReportMatching(row.id);
   return mapOwnerReport(row, []);
 }
@@ -426,17 +453,38 @@ export async function updateReport(
   }
 
   params.push(reportId);
-  const updatedRes = await pool.query<ReportRow>(
-    `UPDATE item_reports
-     SET ${sets.join(", ")}
-     WHERE id = $${params.length} AND deleted_at IS NULL
-     RETURNING id, user_id, report_type, title, description, category,
-               item_brand, item_color, item_identifiers, location_description,
-               incident_date, status, created_at, updated_at`,
-    params,
-  );
+  const client = await pool.connect();
+  let row: ReportRow;
+  let detectionJobId: string | null = null;
+  try {
+    await client.query("BEGIN");
+    const updatedRes = await client.query<ReportRow>(
+      `UPDATE item_reports
+       SET ${sets.join(", ")}
+       WHERE id = $${params.length} AND deleted_at IS NULL
+       RETURNING id, user_id, report_type, title, description, category,
+                 item_brand, item_color, item_identifiers, location_description,
+                 incident_date, status, created_at, updated_at`,
+      params,
+    );
 
-  const row = updatedRes.rows[0]!;
+    row = updatedRes.rows[0]!;
+    detectionJobId = await recordDetectionJob(client, {
+      eventType: "REPORT_UPDATED",
+      ruleCodes: ["DUPLICATE_REPORT_FLOOD", "MANIPULATED_OR_MISLEADING_REPORT"],
+      targetUserId: row.user_id,
+      targetReportId: row.id,
+      dedupeKey: `report_updated:${row.id}`,
+    });
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  void enqueueDetectionJob(detectionJobId);
   void enqueueReportMatching(row.id);
   const imagesMap = await fetchImagesByReportIds([row.id]);
   return mapOwnerReport(row, imagesMap.get(row.id) ?? []);
