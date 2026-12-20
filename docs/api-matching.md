@@ -67,6 +67,29 @@ Instead of retrieving candidates by text similarity alone and only using image s
 | Live PostgreSQL query latency (`text mean / p95`, `image mean / p95`) | `2.23 ms / 3.06 ms`, `2.98 ms / 4.59 ms` |
 
 - **Query Planner Observation (`EXPLAIN (ANALYZE, BUFFERS)`)**: On the 520-candidate corpus (with default `enable_seqscan = on`, as well as with `enable_seqscan = off`), PostgreSQL's planner chose `Bitmap Index Scan on idx_rev_lookup` + `top-N heapsort` (`Execution Time: 1.417 ms`–`1.532 ms` for image, `0.756 ms` for text) because scanning ~400–520 filtered rows in shared buffers is faster than HNSW graph traversal at this table size. The partial HNSW indexes (`idx_rev_text_minilm_hnsw`, `idx_rev_image_clip_hnsw`) are present and aligned with the query predicates for larger production row counts.
+- **Live PostgreSQL `IMAGE_ONLY` Verification (`retrieval_and_reembed.integration.test.ts`)**: Verified with 55 `WALLET_BAG` text distractors saturating `textCandidateLimit = 50` plus an orthogonal-text target `FOUND` report with a matching image; Path A omitted the target (`50/50` distractors), Path B retrieved it, `mergeMultimodalCandidates` tagged it `IMAGE_ONLY`, and `report_matches` persisted `text_score = 0`, `image_score = 1`, `relevance_score = 0.526` (> `0.4`).
+
+### 4.4 PostgreSQL Scalability Benchmark (`apps/api/src/eval/run-scalability-benchmark.ts`, `scalability-results.json`)
+
+Measured using deterministic synthetic unit vectors (`seed = 20261220`, 20 queries/scale, `LIMIT 50`, category selectivity ~25% across 8 categories) against PostgreSQL 16 + pgvector:
+
+| Candidate count | Modality | Planner decision | Mean latency | p95 latency | Recall@50 vs exact |
+|---|---|---|---|---|---|
+| 520 | Text | `Bitmap Index Scan on idx_rev_lookup` + `Seq Scan on item_reports` | `1.20 ms` | `2.20 ms` | `1.000` |
+| 520 | Image | `Bitmap Index Scan on idx_rev_lookup` + `Seq Scan on item_reports` | `1.45 ms` | `2.39 ms` | `1.000` |
+| 10,000 | Text | `Index Scan using idx_rev_text_minilm_hnsw` + `item_reports_pkey` | `5.44 ms` | `7.94 ms` | `0.500` |
+| 10,000 | Image | `Bitmap Index Scan on idx_rev_lookup` + `idx_item_reports_category` | `9.22 ms` | `12.16 ms` | `0.953` |
+| 50,000 | Text | `Index Scan using idx_rev_text_minilm_hnsw` + `item_reports_pkey` | `16.47 ms` | `34.65 ms` | `0.235` |
+| 50,000 | Image | `Index Scan using idx_rev_image_clip_hnsw` + `item_reports_pkey` | `37.95 ms` | `72.18 ms` | `0.186` |
+
+- **Storage at 50,000 candidates (100,000 versioned rows)**: `report_embedding_versions` total `484 MB`, `idx_rev_text_minilm_hnsw` `98 MB`, `idx_rev_image_clip_hnsw` `130 MB`.
+- **Important Scaling Limitation**: When PostgreSQL switches to HNSW at 10k/50k rows with default `hnsw.ef_search = 40`, post-filtering by `item_reports.category` (~25% selectivity) causes HNSW to visit ~211 candidates and stop early, reducing Recall@50 (`0.500` at 10k Text, `0.235` at 50k Text, `0.186` at 50k Image). Production deployments exceeding ~10k open reports should tune `hnsw.ef_search` (or adopt pgvector 0.8.0 iterative index scans).
+
+### 4.5 Real-Photograph Evaluation Status
+
+- **Investigated Dataset**: Caltech-101 (`CC BY 4.0`, official CaltechDATA archive `https://data.caltech.edu/records/mzrjq-6wc02/files/caltech-101.zip?download=1` and Hugging Face `flwrlabs/caltech101`).
+- **Why Unsuitable / Unavailable Without Extra Dependencies**: CaltechDATA returned HTTP `403 Forbidden` to programmatic retrieval (`urllib` and `curl`), `flwrlabs/caltech101` is packaged in Parquet requiring `pyarrow`/`datasets`, `torchvision` is not installed in `services/ai/.venv`, and Caltech-101 provides category-level classes rather than same-instance lost/found object pairs.
+- **Status**: Real-world smartphone photograph retrieval quality remains **unverified**; all image evaluation metrics in `results.json` come from deterministic `synthetic_pil_224x224` renders.
 
 ## 5. REST Endpoints (`/api/v1`)
 

@@ -24,6 +24,7 @@ import {
   deactivateActiveEmbedding,
   mergeMultimodalCandidates,
   stageAndActivateEmbedding,
+  type MergedCandidate,
   type RawRetrievedCandidate,
 } from "./retrieval.js";
 import { ALGORITHM_VERSION, scoreMatchCandidate } from "./scoring.js";
@@ -257,6 +258,224 @@ function mapMatchRow(
   };
 }
 
+export async function retrieveMultimodalCandidates(params: {
+  reportId: string;
+  reportType: ReportType;
+  category: ReportCategory;
+  textVectorText: string | null;
+  textDimensions: number | null;
+  textModel: string | null;
+  textModelVersion: string | null;
+  imageVectorText: string | null;
+  imageDimensions: number | null;
+  imageModel: string | null;
+  imageModelVersion: string | null;
+  textLimit?: number;
+  imageLimit?: number;
+  mergedLimit?: number;
+}): Promise<{
+  textCandidates: CandidateRow[];
+  imageCandidates: CandidateRow[];
+  mergedCandidates: MergedCandidate[];
+}> {
+  const pool = getPool();
+  const {
+    reportId,
+    reportType,
+    category,
+    textVectorText,
+    textDimensions,
+    textModel,
+    textModelVersion,
+    imageVectorText,
+    imageDimensions,
+    imageModel,
+    imageModelVersion,
+  } = params;
+  const textLimit = params.textLimit ?? DEFAULT_RETRIEVAL_CONFIG.textCandidateLimit;
+  const imageLimit = params.imageLimit ?? DEFAULT_RETRIEVAL_CONFIG.imageCandidateLimit;
+  const mergedLimit = params.mergedLimit ?? DEFAULT_RETRIEVAL_CONFIG.mergedCandidateLimit;
+
+  const oppositeType: ReportType = reportType === "LOST" ? "FOUND" : "LOST";
+  const hasTextVec = Boolean(textVectorText && textDimensions && textModel && textModelVersion);
+  const hasImageVec = Boolean(imageVectorText && imageDimensions && imageModel && imageModelVersion);
+
+  let textCandidates: CandidateRow[] = [];
+  if (hasTextVec) {
+    const useMiniLmHnsw =
+      textDimensions === 384 && textModel === "sentence-transformers/all-MiniLM-L6-v2";
+    const textOrderExpr = useMiniLmHnsw
+      ? "(v.vector_data::vector(384)) <=> $1::vector(384)"
+      : "v.vector_data <=> $1::vector";
+    const textIndexFilter = useMiniLmHnsw
+      ? "v.model = 'sentence-transformers/all-MiniLM-L6-v2' AND v.dimensions = 384 AND v.model_version = $6"
+      : "v.dimensions = $4 AND v.model = $6 AND v.model_version = $7";
+    const textParams = useMiniLmHnsw
+      ? [textVectorText, reportId, oppositeType, category, textLimit, textModelVersion]
+      : [
+          textVectorText,
+          reportId,
+          oppositeType,
+          textDimensions,
+          category,
+          textModel,
+          textModelVersion,
+          textLimit,
+        ];
+    const categoryParamIdx = useMiniLmHnsw ? "$4" : "$5";
+    const limitParamIdx = useMiniLmHnsw ? "$5" : "$8";
+
+    const textRes = await pool.query<CandidateRow>(
+      `SELECT
+         r.id, r.report_type, r.category, r.item_brand, r.item_color,
+         r.location_description, r.incident_date, v.content_hash,
+         GREATEST(0, 1 - (${textOrderExpr})) AS text_similarity,
+         NULL::double precision AS image_similarity,
+         CASE
+           WHEN r.approximate_location IS NOT NULL AND src.approximate_location IS NOT NULL
+           THEN ST_Distance(r.approximate_location, src.approximate_location)
+           ELSE NULL
+         END AS distance_meters
+       FROM item_reports r
+       INNER JOIN report_embedding_versions v
+         ON v.report_id = r.id
+        AND v.modality = 'TEXT'
+        AND v.is_active = TRUE
+        AND v.status = 'READY'
+       CROSS JOIN (SELECT approximate_location FROM item_reports WHERE id = $2) src
+       WHERE r.id <> $2
+         AND r.deleted_at IS NULL
+         AND r.status = 'OPEN'
+         AND r.report_type = $3
+         AND ${textIndexFilter}
+         AND (r.category = ${categoryParamIdx} OR r.category = 'OTHER' OR ${categoryParamIdx} = 'OTHER')
+       ORDER BY ${textOrderExpr} ASC
+       LIMIT ${limitParamIdx}`,
+      textParams,
+    );
+    textCandidates = textRes.rows;
+  }
+
+  let imageCandidates: CandidateRow[] = [];
+  if (hasImageVec) {
+    const useClipHnsw =
+      imageDimensions === 512 && imageModel === "openai/clip-vit-base-patch32";
+    const imgOrderExpr = useClipHnsw
+      ? "(v.vector_data::vector(512)) <=> $1::vector(512)"
+      : "v.vector_data <=> $1::vector";
+    const imgIndexFilter = useClipHnsw
+      ? "v.model = 'openai/clip-vit-base-patch32' AND v.dimensions = 512 AND v.model_version = $6"
+      : "v.dimensions = $4 AND v.model = $6 AND v.model_version = $7";
+    const imgParams = useClipHnsw
+      ? [imageVectorText, reportId, oppositeType, category, imageLimit, imageModelVersion]
+      : [
+          imageVectorText,
+          reportId,
+          oppositeType,
+          imageDimensions,
+          category,
+          imageModel,
+          imageModelVersion,
+          imageLimit,
+        ];
+    const categoryParamIdx = useClipHnsw ? "$4" : "$5";
+    const limitParamIdx = useClipHnsw ? "$5" : "$8";
+
+    const imgRes = await pool.query<CandidateRow>(
+      `SELECT
+         r.id, r.report_type, r.category, r.item_brand, r.item_color,
+         r.location_description, r.incident_date, v.content_hash,
+         NULL::double precision AS text_similarity,
+         GREATEST(0, 1 - (${imgOrderExpr})) AS image_similarity,
+         CASE
+           WHEN r.approximate_location IS NOT NULL AND src.approximate_location IS NOT NULL
+           THEN ST_Distance(r.approximate_location, src.approximate_location)
+           ELSE NULL
+         END AS distance_meters
+       FROM item_reports r
+       INNER JOIN report_embedding_versions v
+         ON v.report_id = r.id
+        AND v.modality = 'IMAGE'
+        AND v.is_active = TRUE
+        AND v.status = 'READY'
+       CROSS JOIN (SELECT approximate_location FROM item_reports WHERE id = $2) src
+       WHERE r.id <> $2
+         AND r.deleted_at IS NULL
+         AND r.status = 'OPEN'
+         AND r.report_type = $3
+         AND ${imgIndexFilter}
+         AND (r.category = ${categoryParamIdx} OR r.category = 'OTHER' OR ${categoryParamIdx} = 'OTHER')
+       ORDER BY ${imgOrderExpr} ASC
+       LIMIT ${limitParamIdx}`,
+      imgParams,
+    );
+    imageCandidates = imgRes.rows;
+  }
+
+  const mergedCandidates = mergeMultimodalCandidates(
+    textCandidates,
+    imageCandidates,
+    mergedLimit,
+  );
+
+  // Fill complementary similarity for candidates discovered by a single modality
+  if (mergedCandidates.length > 0 && hasTextVec) {
+    const missingTextIds = mergedCandidates
+      .filter((c) => c.text_similarity === null)
+      .map((c) => c.id);
+    if (missingTextIds.length > 0) {
+      const fillTextRes = await pool.query<{ report_id: string; similarity: number }>(
+        `SELECT v.report_id,
+                GREATEST(0, 1 - (v.vector_data <=> $1::vector)) AS similarity
+         FROM report_embedding_versions v
+         WHERE v.report_id = ANY($2::uuid[])
+           AND v.modality = 'TEXT'
+           AND v.is_active = TRUE
+           AND v.status = 'READY'
+           AND v.dimensions = $3
+           AND v.model = $4
+           AND v.model_version = $5`,
+        [textVectorText, missingTextIds, textDimensions, textModel, textModelVersion],
+      );
+      const fillMap = new Map(fillTextRes.rows.map((r) => [r.report_id, Number(r.similarity)]));
+      for (const cand of mergedCandidates) {
+        if (cand.text_similarity === null && fillMap.has(cand.id)) {
+          cand.text_similarity = fillMap.get(cand.id)!;
+        }
+      }
+    }
+  }
+
+  if (mergedCandidates.length > 0 && hasImageVec) {
+    const missingImageIds = mergedCandidates
+      .filter((c) => c.image_similarity === null)
+      .map((c) => c.id);
+    if (missingImageIds.length > 0) {
+      const fillImgRes = await pool.query<{ report_id: string; similarity: number }>(
+        `SELECT v.report_id,
+                GREATEST(0, 1 - (v.vector_data <=> $1::vector)) AS similarity
+         FROM report_embedding_versions v
+         WHERE v.report_id = ANY($2::uuid[])
+           AND v.modality = 'IMAGE'
+           AND v.is_active = TRUE
+           AND v.status = 'READY'
+           AND v.dimensions = $3
+           AND v.model = $4
+           AND v.model_version = $5`,
+        [imageVectorText, missingImageIds, imageDimensions, imageModel, imageModelVersion],
+      );
+      const fillMap = new Map(fillImgRes.rows.map((r) => [r.report_id, Number(r.similarity)]));
+      for (const cand of mergedCandidates) {
+        if (cand.image_similarity === null && fillMap.has(cand.id)) {
+          cand.image_similarity = fillMap.get(cand.id)!;
+        }
+      }
+    }
+  }
+
+  return { textCandidates, imageCandidates, mergedCandidates };
+}
+
 export async function processReportMatching(
   reportId: string,
   options?: {
@@ -484,182 +703,22 @@ export async function processReportMatching(
     );
   }
 
-  const oppositeType: ReportType = report.report_type === "LOST" ? "FOUND" : "LOST";
-  const hasTextVec = Boolean(textVectorText && textDimensions && textModel && textModelVersion);
-  const hasImageVec = Boolean(imageVectorText && imageDimensions && imageModel && imageModelVersion);
-
-  let textCandidates: CandidateRow[] = [];
-  if (hasTextVec) {
-    const useMiniLmHnsw =
-      textDimensions === 384 && textModel === "sentence-transformers/all-MiniLM-L6-v2";
-    const textOrderExpr = useMiniLmHnsw
-      ? "(v.vector_data::vector(384)) <=> $1::vector(384)"
-      : "v.vector_data <=> $1::vector";
-    const textIndexFilter = useMiniLmHnsw
-      ? "v.model = 'sentence-transformers/all-MiniLM-L6-v2' AND v.dimensions = 384 AND v.model_version = $6"
-      : "v.dimensions = $4 AND v.model = $6 AND v.model_version = $7";
-    const textParams = useMiniLmHnsw
-      ? [textVectorText, reportId, oppositeType, report.category, textLimit, textModelVersion]
-      : [
-          textVectorText,
-          reportId,
-          oppositeType,
-          textDimensions,
-          report.category,
-          textModel,
-          textModelVersion,
-          textLimit,
-        ];
-    const categoryParamIdx = useMiniLmHnsw ? "$4" : "$5";
-    const limitParamIdx = useMiniLmHnsw ? "$5" : "$8";
-
-    const textRes = await pool.query<CandidateRow>(
-      `SELECT
-         r.id, r.report_type, r.category, r.item_brand, r.item_color,
-         r.location_description, r.incident_date, v.content_hash,
-         GREATEST(0, 1 - (${textOrderExpr})) AS text_similarity,
-         NULL::double precision AS image_similarity,
-         CASE
-           WHEN r.approximate_location IS NOT NULL AND src.approximate_location IS NOT NULL
-           THEN ST_Distance(r.approximate_location, src.approximate_location)
-           ELSE NULL
-         END AS distance_meters
-       FROM item_reports r
-       INNER JOIN report_embedding_versions v
-         ON v.report_id = r.id
-        AND v.modality = 'TEXT'
-        AND v.is_active = TRUE
-        AND v.status = 'READY'
-       CROSS JOIN (SELECT approximate_location FROM item_reports WHERE id = $2) src
-       WHERE r.id <> $2
-         AND r.deleted_at IS NULL
-         AND r.status = 'OPEN'
-         AND r.report_type = $3
-         AND ${textIndexFilter}
-         AND (r.category = ${categoryParamIdx} OR r.category = 'OTHER' OR ${categoryParamIdx} = 'OTHER')
-       ORDER BY ${textOrderExpr} ASC
-       LIMIT ${limitParamIdx}`,
-      textParams,
-    );
-    textCandidates = textRes.rows;
-  }
-
-  let imageCandidates: CandidateRow[] = [];
-  if (hasImageVec) {
-    const useClipHnsw =
-      imageDimensions === 512 && imageModel === "openai/clip-vit-base-patch32";
-    const imgOrderExpr = useClipHnsw
-      ? "(v.vector_data::vector(512)) <=> $1::vector(512)"
-      : "v.vector_data <=> $1::vector";
-    const imgIndexFilter = useClipHnsw
-      ? "v.model = 'openai/clip-vit-base-patch32' AND v.dimensions = 512 AND v.model_version = $6"
-      : "v.dimensions = $4 AND v.model = $6 AND v.model_version = $7";
-    const imgParams = useClipHnsw
-      ? [imageVectorText, reportId, oppositeType, report.category, imageLimit, imageModelVersion]
-      : [
-          imageVectorText,
-          reportId,
-          oppositeType,
-          imageDimensions,
-          report.category,
-          imageModel,
-          imageModelVersion,
-          imageLimit,
-        ];
-    const categoryParamIdx = useClipHnsw ? "$4" : "$5";
-    const limitParamIdx = useClipHnsw ? "$5" : "$8";
-
-    const imgRes = await pool.query<CandidateRow>(
-      `SELECT
-         r.id, r.report_type, r.category, r.item_brand, r.item_color,
-         r.location_description, r.incident_date, v.content_hash,
-         NULL::double precision AS text_similarity,
-         GREATEST(0, 1 - (${imgOrderExpr})) AS image_similarity,
-         CASE
-           WHEN r.approximate_location IS NOT NULL AND src.approximate_location IS NOT NULL
-           THEN ST_Distance(r.approximate_location, src.approximate_location)
-           ELSE NULL
-         END AS distance_meters
-       FROM item_reports r
-       INNER JOIN report_embedding_versions v
-         ON v.report_id = r.id
-        AND v.modality = 'IMAGE'
-        AND v.is_active = TRUE
-        AND v.status = 'READY'
-       CROSS JOIN (SELECT approximate_location FROM item_reports WHERE id = $2) src
-       WHERE r.id <> $2
-         AND r.deleted_at IS NULL
-         AND r.status = 'OPEN'
-         AND r.report_type = $3
-         AND ${imgIndexFilter}
-         AND (r.category = ${categoryParamIdx} OR r.category = 'OTHER' OR ${categoryParamIdx} = 'OTHER')
-       ORDER BY ${imgOrderExpr} ASC
-       LIMIT ${limitParamIdx}`,
-      imgParams,
-    );
-    imageCandidates = imgRes.rows;
-  }
-
-  const mergedCandidates = mergeMultimodalCandidates(
-    textCandidates,
-    imageCandidates,
+  const { mergedCandidates } = await retrieveMultimodalCandidates({
+    reportId,
+    reportType: report.report_type,
+    category: report.category,
+    textVectorText,
+    textDimensions,
+    textModel,
+    textModelVersion,
+    imageVectorText,
+    imageDimensions,
+    imageModel,
+    imageModelVersion,
+    textLimit,
+    imageLimit,
     mergedLimit,
-  );
-
-  // Fill complementary similarity for candidates discovered by a single modality
-  if (mergedCandidates.length > 0 && hasTextVec) {
-    const missingTextIds = mergedCandidates
-      .filter((c) => c.text_similarity === null)
-      .map((c) => c.id);
-    if (missingTextIds.length > 0) {
-      const fillTextRes = await pool.query<{ report_id: string; similarity: number }>(
-        `SELECT v.report_id,
-                GREATEST(0, 1 - (v.vector_data <=> $1::vector)) AS similarity
-         FROM report_embedding_versions v
-         WHERE v.report_id = ANY($2::uuid[])
-           AND v.modality = 'TEXT'
-           AND v.is_active = TRUE
-           AND v.status = 'READY'
-           AND v.dimensions = $3
-           AND v.model = $4
-           AND v.model_version = $5`,
-        [textVectorText, missingTextIds, textDimensions, textModel, textModelVersion],
-      );
-      const fillMap = new Map(fillTextRes.rows.map((r) => [r.report_id, Number(r.similarity)]));
-      for (const cand of mergedCandidates) {
-        if (cand.text_similarity === null && fillMap.has(cand.id)) {
-          cand.text_similarity = fillMap.get(cand.id)!;
-        }
-      }
-    }
-  }
-
-  if (mergedCandidates.length > 0 && hasImageVec) {
-    const missingImageIds = mergedCandidates
-      .filter((c) => c.image_similarity === null)
-      .map((c) => c.id);
-    if (missingImageIds.length > 0) {
-      const fillImgRes = await pool.query<{ report_id: string; similarity: number }>(
-        `SELECT v.report_id,
-                GREATEST(0, 1 - (v.vector_data <=> $1::vector)) AS similarity
-         FROM report_embedding_versions v
-         WHERE v.report_id = ANY($2::uuid[])
-           AND v.modality = 'IMAGE'
-           AND v.is_active = TRUE
-           AND v.status = 'READY'
-           AND v.dimensions = $3
-           AND v.model = $4
-           AND v.model_version = $5`,
-        [imageVectorText, missingImageIds, imageDimensions, imageModel, imageModelVersion],
-      );
-      const fillMap = new Map(fillImgRes.rows.map((r) => [r.report_id, Number(r.similarity)]));
-      for (const cand of mergedCandidates) {
-        if (cand.image_similarity === null && fillMap.has(cand.id)) {
-          cand.image_similarity = fillMap.get(cand.id)!;
-        }
-      }
-    }
-  }
+  });
 
   const scored = mergedCandidates
     .map((candidate) => {
