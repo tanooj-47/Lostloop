@@ -381,6 +381,9 @@ export interface AdminUserSummary {
   fullName: string;
   role: UserRole;
   isActive: boolean;
+  isSuspended?: boolean;
+  isCurrentlySuspended?: boolean;
+  isCurrentlyEligible?: boolean;
   emailVerifiedAt: string | null;
   suspendedUntil: string | null;
   suspensionReason: string | null;

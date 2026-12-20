@@ -1,10 +1,34 @@
 import type { NextFunction, Request, Response } from "express";
 import type { UserRole } from "@lostloop/shared";
+import { logger } from "../config/logger.js";
 import { getPool } from "../db/pool.js";
 import { AppError } from "../errors/app-error.js";
+import { assertAccountEligible, isAccountEligible } from "../utils/account-eligibility.js";
 import { verifyAccessToken } from "../utils/crypto.js";
 
-export async function requireAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
+const pendingActivityUpdates = new Set<Promise<void>>();
+
+export async function flushPendingActivityUpdates(): Promise<void> {
+  if (pendingActivityUpdates.size === 0) {
+    return;
+  }
+  await Promise.allSettled([...pendingActivityUpdates]);
+}
+
+function isExcludedActivityRequest(req: Request): boolean {
+  if (req.method !== "GET") {
+    return false;
+  }
+  const reqPath = req.originalUrl || req.path || "";
+  return (
+    reqPath.startsWith("/api/v1/notifications") ||
+    reqPath.startsWith("/api/v1/health") ||
+    reqPath === "/health" ||
+    reqPath.startsWith("/api/v1/admin/suspicious-activity/status")
+  );
+}
+
+export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const header = req.header("authorization");
   if (!header || !header.startsWith("Bearer ")) {
     next(
@@ -34,11 +58,25 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
       id: string;
       role: UserRole;
       is_active: boolean;
+      is_suspended: boolean;
+      suspended_until: Date | null;
       last_activity_at: Date | null;
-    }>("SELECT id, role, is_active, last_activity_at FROM users WHERE id = $1", [payload.sub]);
+      db_now: Date;
+    }>(
+      `SELECT id, role, is_active, is_suspended, suspended_until, last_activity_at, NOW() AS db_now
+       FROM users
+       WHERE id = $1`,
+      [payload.sub],
+    );
 
     const user = result.rows[0];
-    if (!user || !user.is_active) {
+    try {
+      assertAccountEligible(user, "session");
+    } catch (eligErr) {
+      next(eligErr);
+      return;
+    }
+    if (!user) {
       next(
         new AppError("Account is inactive or no longer exists", {
           statusCode: 401,
@@ -48,22 +86,34 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
       return;
     }
 
-    const reqPath = req.originalUrl || req.path || "";
-    const isBackgroundPolling =
-      req.method === "GET" &&
-      (reqPath.startsWith("/api/v1/notifications") || reqPath.startsWith("/api/v1/health"));
     if (
-      !isBackgroundPolling &&
+      !isExcludedActivityRequest(req) &&
       (!user.last_activity_at ||
-        Date.now() - user.last_activity_at.getTime() >= 5 * 60 * 1000)
+        user.db_now.getTime() - user.last_activity_at.getTime() >= 5 * 60 * 1000)
     ) {
-      await pool.query(
-        `UPDATE users
-         SET last_activity_at = NOW()
-         WHERE id = $1
-           AND (last_activity_at IS NULL OR last_activity_at < NOW() - INTERVAL '5 minutes')`,
-        [user.id],
-      );
+      res.once("finish", () => {
+        if (!res.writableFinished || res.statusCode < 200 || res.statusCode >= 400) {
+          return;
+        }
+        const updatePromise = pool
+          .query(
+            `UPDATE users
+             SET last_activity_at = GREATEST(COALESCE(last_activity_at, '-infinity'::timestamptz), NOW())
+             WHERE id = $1
+               AND is_active = TRUE
+               AND (is_suspended = FALSE OR (suspended_until IS NOT NULL AND suspended_until <= NOW()))
+               AND (last_activity_at IS NULL OR last_activity_at < NOW() - INTERVAL '5 minutes')`,
+            [user.id],
+          )
+          .then(() => undefined)
+          .catch((err) => {
+            logger.warn({ err, userId: user.id }, "Failed to update user last_activity_at");
+          })
+          .finally(() => {
+            pendingActivityUpdates.delete(updatePromise);
+          });
+        pendingActivityUpdates.add(updatePromise);
+      });
     }
 
     req.auth = {
@@ -97,12 +147,21 @@ export async function optionalAuth(req: Request, _res: Response, next: NextFunct
   try {
     const payload = verifyAccessToken(token);
     const pool = getPool();
-    const result = await pool.query<{ id: string; role: UserRole; is_active: boolean }>(
-      "SELECT id, role, is_active FROM users WHERE id = $1",
+    const result = await pool.query<{
+      id: string;
+      role: UserRole;
+      is_active: boolean;
+      is_suspended: boolean;
+      suspended_until: Date | null;
+      db_now: Date;
+    }>(
+      `SELECT id, role, is_active, is_suspended, suspended_until, NOW() AS db_now
+       FROM users
+       WHERE id = $1`,
       [payload.sub],
     );
     const user = result.rows[0];
-    if (user && user.is_active) {
+    if (user && isAccountEligible(user)) {
       req.auth = { userId: user.id, role: user.role };
     }
   } catch {

@@ -81,23 +81,23 @@ export async function getAdminAnalyticsOverview(filters: {
        COUNT(*) FILTER (WHERE ${userCreatedWhere})::text AS total_registered,
        COUNT(*) FILTER (
          WHERE is_active = TRUE
-           AND (suspended_until IS NULL OR suspended_until <= NOW())
+           AND (is_suspended = FALSE OR (suspended_until IS NOT NULL AND suspended_until <= NOW()))
            AND last_activity_at IS NOT NULL
            AND last_activity_at >= NOW() - INTERVAL '7 days'
        )::text AS active_7d,
        COUNT(*) FILTER (
          WHERE is_active = TRUE
-           AND (suspended_until IS NULL OR suspended_until <= NOW())
+           AND (is_suspended = FALSE OR (suspended_until IS NOT NULL AND suspended_until <= NOW()))
            AND last_activity_at IS NOT NULL
            AND last_activity_at >= NOW() - INTERVAL '30 days'
        )::text AS active_30d,
        COUNT(*) FILTER (
-         WHERE is_active = FALSE
-            OR (suspended_until IS NOT NULL AND suspended_until > NOW())
+         WHERE is_suspended = TRUE
+           AND (suspended_until IS NULL OR suspended_until > NOW())
        )::text AS suspended_count,
        COUNT(*) FILTER (
          WHERE is_active = TRUE
-           AND (suspended_until IS NULL OR suspended_until <= NOW())
+           AND (is_suspended = FALSE OR (suspended_until IS NOT NULL AND suspended_until <= NOW()))
        )::text AS currently_eligible
      FROM users`,
     userParams,

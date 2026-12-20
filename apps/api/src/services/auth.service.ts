@@ -3,6 +3,7 @@ import type { UserProfile, UserRole } from "@lostloop/shared";
 import { getEnv } from "../config/env.js";
 import { getPool } from "../db/pool.js";
 import { AppError } from "../errors/app-error.js";
+import { assertAccountEligible, isAccountEligible } from "../utils/account-eligibility.js";
 import {
   generateOpaqueToken,
   hashPassword,
@@ -198,15 +199,18 @@ export async function resendVerificationEmail(rawEmail: string): Promise<void> {
       full_name: string;
       email_verified_at: Date | null;
       is_active: boolean;
+      is_suspended: boolean;
+      suspended_until: Date | null;
+      db_now: Date;
     }>(
-      `SELECT id, email, full_name, email_verified_at, is_active
+      `SELECT id, email, full_name, email_verified_at, is_active, is_suspended, suspended_until, NOW() AS db_now
        FROM users
        WHERE email = $1`,
       [email],
     );
 
     const user = userRes.rows[0];
-    if (user && user.is_active && user.email_verified_at === null) {
+    if (user && isAccountEligible(user) && user.email_verified_at === null) {
       await client.query(
         `UPDATE email_verification_tokens
          SET consumed_at = NOW()
@@ -261,8 +265,12 @@ export async function loginUser(input: {
   const env = getEnv();
   const email = normalizeEmail(input.email);
 
-  const userRes = await pool.query<UserRow>(
-    `SELECT ${USER_PROFILE_COLUMNS}, password_hash FROM users WHERE email = $1`,
+  const userRes = await pool.query<
+    UserRow & { is_suspended: boolean; suspended_until: Date | null; db_now: Date }
+  >(
+    `SELECT ${USER_PROFILE_COLUMNS}, password_hash, is_suspended, suspended_until, NOW() AS db_now
+     FROM users
+     WHERE email = $1`,
     [email],
   );
   const userRow = userRes.rows[0];
@@ -283,12 +291,7 @@ export async function loginUser(input: {
     });
   }
 
-  if (!userRow.is_active) {
-    throw new AppError("This account has been deactivated", {
-      statusCode: 403,
-      code: "ACCOUNT_INACTIVE",
-    });
-  }
+  assertAccountEligible(userRow, "login");
 
   if (!userRow.email_verified_at) {
     throw new AppError("Please verify your email address before signing in", {
@@ -415,12 +418,21 @@ export async function refreshSession(input: {
       });
     }
 
-    const userRes = await client.query<Omit<UserRow, "password_hash">>(
-      `SELECT ${USER_PROFILE_COLUMNS} FROM users WHERE id = $1`,
+    const userRes = await client.query<
+      Omit<UserRow, "password_hash"> & {
+        is_suspended: boolean;
+        suspended_until: Date | null;
+        db_now: Date;
+      }
+    >(
+      `SELECT ${USER_PROFILE_COLUMNS}, is_suspended, suspended_until, NOW() AS db_now
+       FROM users
+       WHERE id = $1`,
       [session.user_id],
     );
     const userRow = userRes.rows[0];
-    if (!userRow || !userRow.is_active) {
+    assertAccountEligible(userRow, "session");
+    if (!userRow) {
       throw new AppError("Account is inactive or no longer exists", {
         statusCode: 401,
         code: "UNAUTHORIZED",
@@ -517,10 +529,18 @@ export async function requestPasswordReset(rawEmail: string): Promise<void> {
       email: string;
       full_name: string;
       is_active: boolean;
-    }>("SELECT id, email, full_name, is_active FROM users WHERE email = $1", [email]);
+      is_suspended: boolean;
+      suspended_until: Date | null;
+      db_now: Date;
+    }>(
+      `SELECT id, email, full_name, is_active, is_suspended, suspended_until, NOW() AS db_now
+       FROM users
+       WHERE email = $1`,
+      [email],
+    );
 
     const user = userRes.rows[0];
-    if (user && user.is_active) {
+    if (user && isAccountEligible(user)) {
       await client.query(
         `UPDATE password_reset_tokens
          SET consumed_at = NOW()

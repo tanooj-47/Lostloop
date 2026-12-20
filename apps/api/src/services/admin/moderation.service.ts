@@ -14,6 +14,7 @@ import type {
 } from "@lostloop/shared";
 import { getPool } from "../../db/pool.js";
 import { AppError } from "../../errors/app-error.js";
+import { isAccountEligible, isCurrentlySuspended } from "../../utils/account-eligibility.js";
 import { resolveMatchesForReport } from "../matching/matching.service.js";
 import { recordAdminAuditLog } from "./audit.service.js";
 import { enqueueDetectionJob, recordDetectionJob } from "./detection-queue.service.js";
@@ -818,6 +819,7 @@ export async function listAdminUsers(filters: {
     full_name: string;
     role: UserRole;
     is_active: boolean;
+    is_suspended: boolean;
     email_verified_at: Date | null;
     suspended_until: Date | null;
     suspension_reason: string | null;
@@ -826,11 +828,13 @@ export async function listAdminUsers(filters: {
     claim_count: string;
     open_alerts_count: string;
     last_login_at: Date | null;
+    last_activity_at: Date | null;
     created_at: Date;
+    db_now: Date;
   }>(
-    `SELECT u.id, u.email, u.full_name, u.role, u.is_active, u.email_verified_at,
+    `SELECT u.id, u.email, u.full_name, u.role, u.is_active, u.is_suspended, u.email_verified_at,
             u.suspended_until, u.suspension_reason, u.policy_violation_count,
-            u.last_login_at, u.created_at,
+            u.last_login_at, u.last_activity_at, u.created_at, NOW() AS db_now,
             (SELECT COUNT(*)::text FROM item_reports r WHERE r.user_id = u.id) AS report_count,
             (SELECT COUNT(*)::text FROM claims c WHERE c.claimant_user_id = u.id) AS claim_count,
             (SELECT COUNT(*)::text FROM suspicious_activity_alerts sa
@@ -843,22 +847,30 @@ export async function listAdminUsers(filters: {
   );
 
   return {
-    items: rowsRes.rows.map((r) => ({
-      id: r.id,
-      email: r.email,
-      fullName: r.full_name,
-      role: r.role,
-      isActive: r.is_active,
-      emailVerifiedAt: r.email_verified_at ? r.email_verified_at.toISOString() : null,
-      suspendedUntil: r.suspended_until ? r.suspended_until.toISOString() : null,
-      suspensionReason: r.suspension_reason,
-      policyViolationCount: r.policy_violation_count,
-      reportCount: Number(r.report_count),
-      claimCount: Number(r.claim_count),
-      openAlertsCount: Number(r.open_alerts_count),
-      lastLoginAt: r.last_login_at ? r.last_login_at.toISOString() : null,
-      createdAt: r.created_at.toISOString(),
-    })),
+    items: rowsRes.rows.map((r) => {
+      const currentlySuspended = isCurrentlySuspended(r);
+      const currentlyEligible = isAccountEligible(r);
+      return {
+        id: r.id,
+        email: r.email,
+        fullName: r.full_name,
+        role: r.role,
+        isActive: r.is_active,
+        isSuspended: r.is_suspended,
+        isCurrentlySuspended: currentlySuspended,
+        isCurrentlyEligible: currentlyEligible,
+        emailVerifiedAt: r.email_verified_at ? r.email_verified_at.toISOString() : null,
+        suspendedUntil: r.suspended_until ? r.suspended_until.toISOString() : null,
+        suspensionReason: r.suspension_reason,
+        policyViolationCount: r.policy_violation_count,
+        reportCount: Number(r.report_count),
+        claimCount: Number(r.claim_count),
+        openAlertsCount: Number(r.open_alerts_count),
+        lastLoginAt: r.last_login_at ? r.last_login_at.toISOString() : null,
+        lastActivityAt: r.last_activity_at ? r.last_activity_at.toISOString() : null,
+        createdAt: r.created_at.toISOString(),
+      };
+    }),
     pagination: {
       page: filters.page,
       limit: filters.limit,
@@ -876,6 +888,7 @@ export async function getAdminUserDetail(userId: string) {
     full_name: string;
     role: UserRole;
     is_active: boolean;
+    is_suspended: boolean;
     email_verified_at: Date | null;
     suspended_until: Date | null;
     suspension_reason: string | null;
@@ -884,11 +897,13 @@ export async function getAdminUserDetail(userId: string) {
     claim_count: string;
     open_alerts_count: string;
     last_login_at: Date | null;
+    last_activity_at: Date | null;
     created_at: Date;
+    db_now: Date;
   }>(
-    `SELECT u.id, u.email, u.full_name, u.role, u.is_active, u.email_verified_at,
+    `SELECT u.id, u.email, u.full_name, u.role, u.is_active, u.is_suspended, u.email_verified_at,
             u.suspended_until, u.suspension_reason, u.policy_violation_count,
-            u.last_login_at, u.created_at,
+            u.last_login_at, u.last_activity_at, u.created_at, NOW() AS db_now,
             (SELECT COUNT(*)::text FROM item_reports r WHERE r.user_id = u.id) AS report_count,
             (SELECT COUNT(*)::text FROM claims c WHERE c.claimant_user_id = u.id) AS claim_count,
             (SELECT COUNT(*)::text FROM suspicious_activity_alerts sa
@@ -932,6 +947,9 @@ export async function getAdminUserDetail(userId: string) {
       fullName: r.full_name,
       role: r.role,
       isActive: r.is_active,
+      isSuspended: r.is_suspended,
+      isCurrentlySuspended: isCurrentlySuspended(r),
+      isCurrentlyEligible: isAccountEligible(r),
       emailVerifiedAt: r.email_verified_at ? r.email_verified_at.toISOString() : null,
       suspendedUntil: r.suspended_until ? r.suspended_until.toISOString() : null,
       suspensionReason: r.suspension_reason,
@@ -940,6 +958,7 @@ export async function getAdminUserDetail(userId: string) {
       claimCount: Number(r.claim_count),
       openAlertsCount: Number(r.open_alerts_count),
       lastLoginAt: r.last_login_at ? r.last_login_at.toISOString() : null,
+      lastActivityAt: r.last_activity_at ? r.last_activity_at.toISOString() : null,
       createdAt: r.created_at.toISOString(),
     } satisfies AdminUserSummary,
     recentReports: reports.items,
@@ -983,8 +1002,14 @@ export async function updateUserRestriction(
       id: string;
       role: UserRole;
       is_active: boolean;
+      is_suspended: boolean;
+      suspended_until: Date | null;
+      db_now: Date;
     }>(
-      `SELECT id, role, is_active FROM users WHERE id = $1 FOR UPDATE`,
+      `SELECT id, role, is_active, is_suspended, suspended_until, NOW() AS db_now
+       FROM users
+       WHERE id = $1
+       FOR UPDATE`,
       [targetUserId],
     );
     const target = targetRes.rows[0];
@@ -998,16 +1023,24 @@ export async function updateUserRestriction(
       });
     }
 
+    const currentlySuspended = isCurrentlySuspended(target);
+
     if (input.action === "SUSPEND") {
-      if (!target.is_active) {
+      if (currentlySuspended) {
         throw new AppError("User is already suspended", {
           statusCode: 409,
           code: "INVALID_STATE_TRANSITION",
         });
       }
+      if (input.suspendedUntil && new Date(input.suspendedUntil).getTime() <= target.db_now.getTime()) {
+        throw new AppError("Suspension expiry timestamp must be in the future", {
+          statusCode: 400,
+          code: "INVALID_SUSPENSION_EXPIRY",
+        });
+      }
       await client.query(
         `UPDATE users
-         SET is_active = FALSE,
+         SET is_suspended = TRUE,
              suspended_until = $1,
              suspension_reason = $2
          WHERE id = $3`,
@@ -1020,15 +1053,15 @@ export async function updateUserRestriction(
         [targetUserId],
       );
     } else {
-      if (target.is_active) {
-        throw new AppError("User is already active", {
+      if (!target.is_suspended) {
+        throw new AppError("User is not currently suspended", {
           statusCode: 409,
           code: "INVALID_STATE_TRANSITION",
         });
       }
       await client.query(
         `UPDATE users
-         SET is_active = TRUE,
+         SET is_suspended = FALSE,
              suspended_until = NULL,
              suspension_reason = NULL
          WHERE id = $1`,
@@ -1045,6 +1078,8 @@ export async function updateUserRestriction(
       reason: input.reason,
       metadata: {
         suspendedUntil: input.suspendedUntil ?? null,
+        previousIsSuspended: target.is_suspended,
+        previousIsActive: target.is_active,
       },
     });
 

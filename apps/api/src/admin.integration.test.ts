@@ -5,6 +5,7 @@ import { getEnv } from "./config/env.js";
 import { closeRedis } from "./config/redis.js";
 import { runMigrations } from "./db/migrate.js";
 import { closePool, getPool } from "./db/pool.js";
+import { flushPendingActivityUpdates } from "./middleware/auth.js";
 import {
   drainPendingDetectionJobs,
   processNextDetectionJob,
@@ -178,7 +179,9 @@ describe("Phase 9 Admin Moderation, Trust & Operational Analytics Integration", 
         suspendedUntil: new Date(Date.now() + 86400000).toISOString(),
       });
     expect(suspendRes.status).toBe(200);
-    expect(suspendRes.body.data.isActive).toBe(false);
+    expect(suspendRes.body.data.isActive).toBe(true);
+    expect(suspendRes.body.data.isSuspended).toBe(true);
+    expect(suspendRes.body.data.isCurrentlySuspended).toBe(true);
     expect(suspendRes.body.data.suspensionReason).toBe("Confirmed policy violation during review");
 
     const blockedMe = await request(app)
@@ -198,6 +201,8 @@ describe("Phase 9 Admin Moderation, Trust & Operational Analytics Integration", 
       });
     expect(reinstateRes.status).toBe(200);
     expect(reinstateRes.body.data.isActive).toBe(true);
+    expect(reinstateRes.body.data.isSuspended).toBe(false);
+    expect(reinstateRes.body.data.isCurrentlySuspended).toBe(false);
   });
 
   it("supports user flagging, report moderation visibility, queue transitions, and immutable audit logs", async () => {
@@ -669,5 +674,162 @@ describe("Phase 9 Admin Moderation, Trust & Operational Analytics Integration", 
       .get("/api/v1/admin/analytics?from=2025-02-30&to=2025-03-01")
       .set("Authorization", `Bearer ${mod.accessToken}`);
     expect(invalidDate.status).toBe(400);
+  });
+
+  it("handles temporary suspension expiry, permanent suspension, independent deactivation, and revoked session non-reuse", async () => {
+    const admin = await createVerifiedUser(app, `admin-test-${RUN_ID}-exp-admin@example.com`, "Exp Admin", "ADMIN");
+    const target = await createVerifiedUser(app, `admin-test-${RUN_ID}-exp-user@example.com`, "Exp User", "USER");
+
+    const baseline = await request(app)
+      .get("/api/v1/admin/analytics")
+      .set("Authorization", `Bearer ${admin.accessToken}`);
+    const baseSuspended = baseline.body.data.users.suspendedCount as number;
+
+    // 1. Temporary suspension blocks login & API before expiry
+    const susTemp = await request(app)
+      .patch(`/api/v1/admin/users/${target.userId}/status`)
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .set("Cookie", admin.cookies)
+      .set("x-csrf-token", admin.csrfToken)
+      .send({
+        action: "SUSPEND",
+        reason: "Temp suspension test",
+        suspendedUntil: new Date(Date.now() + 3600_000).toISOString(),
+      });
+    expect(susTemp.status).toBe(200);
+
+    const blockedLogin = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email: `admin-test-${RUN_ID}-exp-user@example.com`, password: TEST_PASSWORD });
+    expect(blockedLogin.status).toBe(403);
+    expect(blockedLogin.body.error.code).toBe("ACCOUNT_SUSPENDED");
+
+    const blockedApi = await request(app)
+      .get("/api/v1/users/me")
+      .set("Authorization", `Bearer ${target.accessToken}`);
+    expect(blockedApi.status).toBe(401);
+
+    const duringSus = await request(app)
+      .get("/api/v1/admin/analytics")
+      .set("Authorization", `Bearer ${admin.accessToken}`);
+    expect(duringSus.body.data.users.suspendedCount).toBe(baseSuspended + 1);
+
+    // 2. Expire temporary suspension deterministically in DB
+    await getPool().query(
+      "UPDATE users SET suspended_until = NOW() - INTERVAL '1 minute' WHERE id = $1",
+      [target.userId],
+    );
+
+    // Old refresh cookie remains permanently revoked even after suspension expiry
+    const oldRefresh = await request(app)
+      .post("/api/v1/auth/refresh")
+      .set("Cookie", target.cookies)
+      .set("x-csrf-token", target.csrfToken);
+    expect(oldRefresh.status).toBe(401);
+
+    // Fresh login succeeds automatically after expiry without manual reinstatement
+    const freshLogin = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email: `admin-test-${RUN_ID}-exp-user@example.com`, password: TEST_PASSWORD });
+    expect(freshLogin.status).toBe(200);
+
+    const allowedApi = await request(app)
+      .get("/api/v1/users/me")
+      .set("Authorization", `Bearer ${freshLogin.body.data.accessToken as string}`);
+    expect(allowedApi.status).toBe(200);
+
+    // Analytics no longer counts expired temporary suspension as suspended
+    const afterExpiry = await request(app)
+      .get("/api/v1/admin/analytics")
+      .set("Authorization", `Bearer ${admin.accessToken}`);
+    expect(afterExpiry.body.data.users.suspendedCount).toBe(baseSuspended);
+
+    // 3. Permanent suspension remains effective until explicit ADMIN reinstatement
+    const susPerm = await request(app)
+      .patch(`/api/v1/admin/users/${target.userId}/status`)
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .set("Cookie", admin.cookies)
+      .set("x-csrf-token", admin.csrfToken)
+      .send({ action: "SUSPEND", reason: "Permanent suspension test", suspendedUntil: null });
+    expect(susPerm.status).toBe(200);
+
+    const permBlocked = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email: `admin-test-${RUN_ID}-exp-user@example.com`, password: TEST_PASSWORD });
+    expect(permBlocked.status).toBe(403);
+
+    // 4. Independent deactivation (is_active = FALSE) remains blocked even after REINSTATE
+    await getPool().query("UPDATE users SET is_active = FALSE WHERE id = $1", [target.userId]);
+    const reinstateDeactivated = await request(app)
+      .patch(`/api/v1/admin/users/${target.userId}/status`)
+      .set("Authorization", `Bearer ${admin.accessToken}`)
+      .set("Cookie", admin.cookies)
+      .set("x-csrf-token", admin.csrfToken)
+      .send({ action: "REINSTATE", reason: "Clearing suspension only" });
+    expect(reinstateDeactivated.status).toBe(200);
+    expect(reinstateDeactivated.body.data.isSuspended).toBe(false);
+    expect(reinstateDeactivated.body.data.isActive).toBe(false);
+
+    const stillBlockedLogin = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email: `admin-test-${RUN_ID}-exp-user@example.com`, password: TEST_PASSWORD });
+    expect(stillBlockedLogin.status).toBe(403);
+    expect(stillBlockedLogin.body.error.code).toBe("ACCOUNT_INACTIVE");
+  });
+
+  it("records last_activity_at only on completed 2xx/3xx non-polling requests and respects throttling", async () => {
+    const actor = await createVerifiedUser(app, `admin-test-${RUN_ID}-act@example.com`, "Activity User", "USER");
+
+    // Reset last_activity_at to NULL
+    await getPool().query("UPDATE users SET last_activity_at = NULL WHERE id = $1", [actor.userId]);
+
+    // 1. Excluded polling endpoint (GET /api/v1/notifications/unread-count) does NOT record activity
+    const pollRes = await request(app)
+      .get("/api/v1/notifications/unread-count")
+      .set("Authorization", `Bearer ${actor.accessToken}`);
+    expect(pollRes.status).toBe(200);
+    await flushPendingActivityUpdates();
+    const afterPoll = await getPool().query<{ last_activity_at: Date | null }>(
+      "SELECT last_activity_at FROM users WHERE id = $1",
+      [actor.userId],
+    );
+    expect(afterPoll.rows[0]!.last_activity_at).toBeNull();
+
+    // 2. Authenticated 4xx request (404) does NOT record activity
+    const notFoundRes = await request(app)
+      .get("/api/v1/reports/00000000-0000-4000-8000-000000000000")
+      .set("Authorization", `Bearer ${actor.accessToken}`);
+    expect(notFoundRes.status).toBe(404);
+    await flushPendingActivityUpdates();
+    const after404 = await getPool().query<{ last_activity_at: Date | null }>(
+      "SELECT last_activity_at FROM users WHERE id = $1",
+      [actor.userId],
+    );
+    expect(after404.rows[0]!.last_activity_at).toBeNull();
+
+    // 3. Successful eligible authenticated request (GET /api/v1/reports/mine -> 200) records activity
+    const okRes = await request(app)
+      .get("/api/v1/reports/mine")
+      .set("Authorization", `Bearer ${actor.accessToken}`);
+    expect(okRes.status).toBe(200);
+    await flushPendingActivityUpdates();
+    const afterOk = await getPool().query<{ last_activity_at: Date | null }>(
+      "SELECT last_activity_at FROM users WHERE id = $1",
+      [actor.userId],
+    );
+    expect(afterOk.rows[0]!.last_activity_at).not.toBeNull();
+    const recordedTs = afterOk.rows[0]!.last_activity_at!.getTime();
+
+    // 4. Throttling: immediate second 200 request within 5m does NOT overwrite timestamp
+    const okRes2 = await request(app)
+      .get("/api/v1/reports/mine")
+      .set("Authorization", `Bearer ${actor.accessToken}`);
+    expect(okRes2.status).toBe(200);
+    await flushPendingActivityUpdates();
+    const afterThrottle = await getPool().query<{ last_activity_at: Date | null }>(
+      "SELECT last_activity_at FROM users WHERE id = $1",
+      [actor.userId],
+    );
+    expect(afterThrottle.rows[0]!.last_activity_at!.getTime()).toBe(recordedTs);
   });
 });

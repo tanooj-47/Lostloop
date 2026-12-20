@@ -3,6 +3,7 @@ import { getEnv } from "./config/env.js";
 import { logger } from "./config/logger.js";
 import { closeRedis } from "./config/redis.js";
 import { closePool } from "./db/pool.js";
+import { flushPendingActivityUpdates } from "./middleware/auth.js";
 import { closeMatchingQueue, startMatchingWorker } from "./services/matching/queue.js";
 import { closeNotificationQueue, startNotificationWorker } from "./services/notifications/queue.js";
 import { closeDetectionWorker, startDetectionWorker } from "./services/admin/detection-queue.service.js";
@@ -40,9 +41,9 @@ async function shutdown(signal: string): Promise<void> {
         closeMatchingQueue(),
         closeNotificationQueue(),
         closeDetectionWorker(),
-        closePool(),
-        closeRedis(),
+        flushPendingActivityUpdates(),
       ]);
+      await Promise.all([closePool(), closeRedis()]);
       logger.info("PostgreSQL pool, Redis client, and matching worker closed");
       process.exit(serverErr ? 1 : 0);
     } catch (poolErr) {

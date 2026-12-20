@@ -45,16 +45,23 @@ Every detection job is persisted transactionally into PostgreSQL `detection_jobs
 ### Worker Observability
 - `GET /api/v1/admin/suspicious-activity/status` — Returns `{ workerRunning, pendingJobs, processingJobs, completedJobs, failedJobs, totalRetries, lastSuccessAt, lastFailureAt, lastScheduledRunAt, avgProcessingMs }` (staff-only).
 
+## Account State, Suspension Expiry & Activity Measurement
+
+- **Account State Model:** `is_active` represents independent account activation/deactivation; `is_suspended` + `suspended_until` represent administrative suspension (`suspended_until IS NULL` = permanent suspension; `suspended_until > NOW()` = active temporary suspension; `suspended_until <= NOW()` = automatically expired temporary suspension).
+- **Suspension & Session Revocation:** `PATCH /api/v1/admin/users/:id/status` (`ADMIN`-only) sets `is_suspended = TRUE`, `suspended_until` (must be in the future if provided), and `suspension_reason` without altering `is_active`, and revokes all active `refresh_sessions`. Previously revoked sessions remain invalid even after temporary suspension expiry, requiring fresh login. `REINSTATE` clears `is_suspended`, `suspended_until`, and `suspension_reason` without altering `is_active` (an independently deactivated account with `is_active = FALSE` remains blocked even after suspension expiry or reinstatement).
+- **Activity Measurement (`last_activity_at`):** Updated on successful login and on response completion (`res.once("finish")` with `2xx`/`3xx`, non-aborted, throttled 5m, monotonic `GREATEST`), excluding `/health`, `/notifications` polling, `/suspicious-activity/status`, 4xx/5xx, and anonymous requests. Never falls back to `created_at`.
+
 ## Analytics Metric Definitions & UTC Timezone Contract
 
 - **Canonical Timezone:** All analytics queries interpret `from` and `to` (`YYYY-MM-DD`) in **UTC** using a **half-open interval** `[from 00:00:00Z, (to + 1 day) 00:00:00Z)`. Malformed dates or reversed ranges (`from > to`) return `400`.
-- **Account Deletion Note:** `users` uses `is_active` and `suspended_until` (account hard/soft deletion is not implemented in `users`).
+- **Account Deletion Note:** `users` uses `is_active` (independent deactivation) and `is_suspended`/`suspended_until` (suspension); account deletion is not implemented in `users`.
 
 | Metric Group | Metric | Timestamp / State Semantics |
 | --- | --- | --- |
 | Users | `totalRegistered` | Period: `users.created_at` in UTC interval |
-| Users | `activeLast7d` / `activeLast30d` | Snapshot: `is_active = TRUE`, not currently suspended, `last_activity_at IS NOT NULL` within trailing 7d / 30d. `last_activity_at` updates on login and throttled (5m) non-polling authenticated API requests; never falls back to `created_at`. |
-| Users | `suspendedCount` | Snapshot: `is_active = FALSE` or `suspended_until > NOW()` (expired suspensions excluded) |
+| Users | `activeLast7d` / `activeLast30d` | Snapshot: `is_active = TRUE` AND `(is_suspended = FALSE OR suspended_until <= NOW())` AND `last_activity_at IS NOT NULL` within trailing 7d / 30d |
+| Users | `suspendedCount` | Snapshot: `is_suspended = TRUE AND (suspended_until IS NULL OR suspended_until > NOW())` (excludes expired temporary suspensions and does not conflate `is_active = FALSE` deactivation with suspension) |
+| Users | `currentlyEligibleCount` | Snapshot: `is_active = TRUE AND (is_suspended = FALSE OR suspended_until <= NOW())` |
 | Reports | `totalLost`, `totalFound`, `openCount`, `pendingReturnCount`, `closedCount` | Period (`created_at`): non-deleted and `moderation_status NOT IN ('HIDDEN', 'REJECTED', 'REMOVED')` |
 | Reports | `rejectedCount`, `moderatedHiddenOrRemovedCount` | Period (`created_at`): rejected / moderated or deleted reports |
 | Claims | `totalSubmitted`, `pendingCount`, `approvedCount`, `rejectedCount`, `withdrawnCount` | Period (`claims.submitted_at`) |

@@ -961,7 +961,17 @@ export function AdminConsolePage() {
             <p>No users found.</p>
           ) : (
             <div style={{ display: "grid", gap: 12 }}>
-              {users.map((u) => (
+              {users.map((u) => {
+                const currentlySuspended =
+                  u.isCurrentlySuspended ??
+                  Boolean(
+                    u.isSuspended &&
+                      (!u.suspendedUntil || new Date(u.suspendedUntil).getTime() > Date.now()),
+                  );
+                const suspensionExpired = Boolean(
+                  u.isSuspended && u.suspendedUntil && !currentlySuspended,
+                );
+                return (
                 <div
                   key={u.id}
                   style={{
@@ -979,9 +989,17 @@ export function AdminConsolePage() {
                     <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                       <strong>{u.fullName}</strong>
                       <Badge tone="neutral">{u.role}</Badge>
-                      <Badge tone={u.isActive ? "ok" : "error"}>
-                        {u.isActive ? "ACTIVE" : "SUSPENDED"}
-                      </Badge>
+                      {!u.isActive ? (
+                        <Badge tone="error">DEACTIVATED</Badge>
+                      ) : currentlySuspended ? (
+                        <Badge tone="error">
+                          {u.suspendedUntil ? "SUSPENDED (TEMP)" : "SUSPENDED (PERMANENT)"}
+                        </Badge>
+                      ) : suspensionExpired ? (
+                        <Badge tone="ok">ACTIVE (SUSPENSION EXPIRED)</Badge>
+                      ) : (
+                        <Badge tone="ok">ACTIVE</Badge>
+                      )}
                       {u.policyViolationCount > 0 ? (
                         <Badge tone="warn">{u.policyViolationCount} Violations</Badge>
                       ) : null}
@@ -991,6 +1009,9 @@ export function AdminConsolePage() {
                     </div>
                     <div style={{ fontSize: 13, color: "var(--ll-muted)" }}>
                       {u.email} · Reports: {u.reportCount} · Claims: {u.claimCount}
+                      {u.suspendedUntil
+                        ? ` · ${suspensionExpired ? "Expired" : "Expires"}: ${new Date(u.suspendedUntil).toLocaleString()}`
+                        : ""}
                     </div>
                     {u.suspensionReason ? (
                       <div style={{ fontSize: 12, color: "var(--ll-bad-text, #991b1b)" }}>
@@ -999,57 +1020,61 @@ export function AdminConsolePage() {
                     ) : null}
                   </div>
                   {isAdmin && u.role !== "ADMIN" && u.id !== user?.id ? (
-                    u.isActive ? (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() =>
-                          setPendingAction({
-                            title: `Suspend ${u.email}`,
-                            description: "Revokes active sessions and blocks sign-in until reinstated.",
-                            submitLabel: "Confirm Suspend",
-                            onConfirm: async (reason) => {
-                              await apiRequest(`/admin/users/${u.id}/status`, {
-                                method: "PATCH",
-                                accessToken,
-                                withCsrf: true,
-                                body: { action: "SUSPEND", reason },
-                              });
-                              setFeedback(`Account ${u.email} suspended.`);
-                              await loadUsers();
-                            },
-                          })
-                        }
-                      >
-                        Suspend
-                      </Button>
-                    ) : (
-                      <Button
-                        size="sm"
-                        onClick={() =>
-                          setPendingAction({
-                            title: `Reinstate ${u.email}`,
-                            description: "Restores account access.",
-                            submitLabel: "Confirm Reinstate",
-                            onConfirm: async (reason) => {
-                              await apiRequest(`/admin/users/${u.id}/status`, {
-                                method: "PATCH",
-                                accessToken,
-                                withCsrf: true,
-                                body: { action: "REINSTATE", reason },
-                              });
-                              setFeedback(`Account ${u.email} reinstated.`);
-                              await loadUsers();
-                            },
-                          })
-                        }
-                      >
-                        Reinstate
-                      </Button>
-                    )
+                    <div style={{ display: "flex", gap: 8 }}>
+                      {!currentlySuspended ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            setPendingAction({
+                              title: `Suspend ${u.email}`,
+                              description: "Revokes active sessions and blocks sign-in until reinstated or expired.",
+                              submitLabel: "Confirm Suspend",
+                              onConfirm: async (reason) => {
+                                await apiRequest(`/admin/users/${u.id}/status`, {
+                                  method: "PATCH",
+                                  accessToken,
+                                  withCsrf: true,
+                                  body: { action: "SUSPEND", reason },
+                                });
+                                setFeedback(`Account ${u.email} suspended.`);
+                                await loadUsers();
+                              },
+                            })
+                          }
+                        >
+                          Suspend
+                        </Button>
+                      ) : null}
+                      {u.isSuspended ? (
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            setPendingAction({
+                              title: `Reinstate ${u.email}`,
+                              description: "Clears suspension restriction (does not override independent deactivation).",
+                              submitLabel: "Confirm Reinstate",
+                              onConfirm: async (reason) => {
+                                await apiRequest(`/admin/users/${u.id}/status`, {
+                                  method: "PATCH",
+                                  accessToken,
+                                  withCsrf: true,
+                                  body: { action: "REINSTATE", reason },
+                                });
+                                setFeedback(`Account ${u.email} reinstated.`);
+                                await loadUsers();
+                              },
+                            })
+                          }
+                        >
+                          Reinstate
+                        </Button>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

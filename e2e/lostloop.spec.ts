@@ -534,6 +534,32 @@ test.describe("LostLoop Full Browser QA E2E", () => {
         .click();
       await expect(adminPage.getByText(/suspended\./i)).toBeVisible();
 
+      // Verify suspended user cannot sign in, then expire temporary suspension in DB and verify fresh login works
+      await targetPage.goto("/login");
+      await targetPage.getByLabel("Email Address").fill(targetEmail);
+      await targetPage.getByLabel("Password").fill(PASSWORD);
+      await targetPage.getByRole("button", { name: "Sign In" }).click();
+      await expect(targetPage.getByText(/This account is suspended/i)).toBeVisible();
+
+      execFileSync(
+        "docker",
+        [
+          "exec",
+          "lostloop-postgres",
+          "psql",
+          "-U",
+          "lostloop",
+          "-d",
+          "lostloop",
+          "-c",
+          `UPDATE users SET suspended_until = NOW() - INTERVAL '1 minute' WHERE email = '${targetEmail}';`,
+        ],
+        { stdio: "ignore" },
+      );
+
+      await targetPage.getByRole("button", { name: "Sign In" }).click();
+      await expect(targetPage).toHaveURL(/\/profile$/);
+
       await adminPage.getByRole("button", { name: /^Reinstate$/i }).first().click();
       await adminPage
         .getByLabel(/Reason \/ Investigation Notes/i)
