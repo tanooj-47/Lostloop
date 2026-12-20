@@ -52,12 +52,18 @@ All responses follow the standard envelope:
 - **Errors:** `401 MISSING_REFRESH_TOKEN`, `401 INVALID_REFRESH_TOKEN`, `401 REFRESH_TOKEN_REUSE`, `401 REFRESH_TOKEN_EXPIRED`, `403 CSRF_INVALID`
 
 ### `POST /api/v1/auth/logout`
-- **Auth:** `X-CSRF-Token` header (idempotent)
+- **Auth:** `X-CSRF-Token` header (idempotent; does not leak token validity if token is unknown/expired/already revoked)
+- **Behavior:** Serializes on the owning `users` row (`users FOR UPDATE → refresh_sessions FOR UPDATE / UPDATE → COMMIT`) and revokes the supplied token's `token_family_id`, including any replacement descendants if the token was already rotated. Unrelated session families for the same user remain active. Ordinary logout does not trigger `REFRESH_TOKEN_REUSE` security alerts.
 - **Response `200`:** `{ "message": "Logged out successfully." }` + clears `lostloop_refresh_token`.
 
 ### `POST /api/v1/auth/logout-all`
 - **Auth:** `Authorization: Bearer <token>` + `X-CSRF-Token` header
+- **Behavior:** Acquires `users FOR UPDATE` first and atomically revokes all active `refresh_sessions` for that user, serializing cleanly with concurrent `login`, `refresh`, `logout`, `reset-password`, and admin suspension transactions.
 - **Response `200`:** `{ "message": "Logged out from all active sessions." }` + revokes all active user refresh sessions.
+
+### Session Concurrency & Access-Token Invalidation Semantics
+- **User-First Serialization:** `loginUser`, `refreshSession`, `logoutSession`, `logoutAllSessions`, `updateUserRestriction`, and `resetPassword` all acquire `users FOR UPDATE` before locking or mutating `refresh_sessions`.
+- **Stateless Access Tokens:** Access tokens are short-lived stateless JWTs verified via `verifyAccessToken`. `logout` and `logout-all` revoke `refresh_sessions` immediately so no new access tokens can be minted, while already-issued access tokens remain valid until their TTL expires (no server-side JWT blacklist is used). Account suspension (`is_suspended`) and deactivation (`is_active = FALSE`) are enforced immediately on every `requireAuth` request.
 
 ### `POST /api/v1/auth/forgot-password`
 - **Auth:** Public (Rate-limited)

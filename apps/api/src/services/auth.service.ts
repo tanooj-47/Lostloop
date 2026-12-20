@@ -548,28 +548,129 @@ export async function refreshSession(input: {
   }
 }
 
-export async function logoutSession(rawRefreshToken: string | undefined): Promise<void> {
-  if (!rawRefreshToken) {
+export async function logoutSession(
+  rawRefreshToken: string | undefined,
+  options?: { _syncHooks?: TransactionSyncHooks },
+): Promise<void> {
+  if (!rawRefreshToken || !rawRefreshToken.trim()) {
     return;
   }
+
   const pool = getPool();
   const hashedToken = hashToken(rawRefreshToken);
-  await pool.query(
-    `UPDATE refresh_sessions
-     SET revoked_at = COALESCE(revoked_at, NOW())
-     WHERE hashed_token = $1`,
+
+  // 1. Preliminary unlocked lookup only to identify user_id for user-first locking
+  const prelimRes = await pool.query<{ user_id: string }>(
+    `SELECT user_id FROM refresh_sessions WHERE hashed_token = $1`,
     [hashedToken],
   );
+  const prelim = prelimRes.rows[0];
+  if (!prelim) {
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    // 2. Lock user row FIRST as the serialization point
+    const userRes = await client.query<{ id: string }>(
+      `SELECT id FROM users WHERE id = $1 FOR UPDATE`,
+      [prelim.user_id],
+    );
+    const lockedUser = userRes.rows[0];
+    if (!lockedUser) {
+      await client.query("COMMIT");
+      return;
+    }
+
+    if (options?._syncHooks?.onUserLockAcquired) {
+      await options._syncHooks.onUserLockAcquired(client);
+    }
+
+    // 3. Re-read & lock the supplied refresh_sessions row AFTER user lock
+    const sessionRes = await client.query<{
+      id: string;
+      user_id: string;
+      token_family_id: string;
+    }>(
+      `SELECT id, user_id, token_family_id
+       FROM refresh_sessions
+       WHERE hashed_token = $1
+       FOR UPDATE`,
+      [hashedToken],
+    );
+    const session = sessionRes.rows[0];
+    if (session && session.user_id === lockedUser.id) {
+      // 4. Revoke the session and any active replacement descendants in its token family
+      // without touching unrelated session families or triggering reuse alerts.
+      await client.query(
+        `UPDATE refresh_sessions
+         SET revoked_at = COALESCE(revoked_at, NOW())
+         WHERE user_id = $1
+           AND token_family_id = $2
+           AND revoked_at IS NULL`,
+        [lockedUser.id, session.token_family_id],
+      );
+    }
+
+    if (options?._syncHooks?.onBeforeCommit) {
+      await options._syncHooks.onBeforeCommit(client);
+    }
+
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
-export async function logoutAllSessions(userId: string): Promise<void> {
+export async function logoutAllSessions(
+  userId: string,
+  options?: { _syncHooks?: TransactionSyncHooks },
+): Promise<void> {
   const pool = getPool();
-  await pool.query(
-    `UPDATE refresh_sessions
-     SET revoked_at = COALESCE(revoked_at, NOW())
-     WHERE user_id = $1 AND revoked_at IS NULL`,
-    [userId],
-  );
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    // 1. Lock user row FIRST as the serialization point
+    const userRes = await client.query<{ id: string }>(
+      `SELECT id FROM users WHERE id = $1 FOR UPDATE`,
+      [userId],
+    );
+    const lockedUser = userRes.rows[0];
+    if (!lockedUser) {
+      await client.query("COMMIT");
+      return;
+    }
+
+    if (options?._syncHooks?.onUserLockAcquired) {
+      await options._syncHooks.onUserLockAcquired(client);
+    }
+
+    // 2. Revoke every currently active refresh session belonging to this user
+    await client.query(
+      `UPDATE refresh_sessions
+       SET revoked_at = COALESCE(revoked_at, NOW())
+       WHERE user_id = $1 AND revoked_at IS NULL`,
+      [lockedUser.id],
+    );
+
+    if (options?._syncHooks?.onBeforeCommit) {
+      await options._syncHooks.onBeforeCommit(client);
+    }
+
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 export async function requestPasswordReset(rawEmail: string): Promise<void> {
