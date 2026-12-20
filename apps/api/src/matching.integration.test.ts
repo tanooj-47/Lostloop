@@ -321,6 +321,10 @@ describe("Phase 5 AI Matching Integration (PostgreSQL + pgvector + PostGIS)", ()
       "UPDATE report_embeddings SET text_model_version = 'legacy-v1' WHERE report_id = $1",
       [foundId],
     );
+    await getPool().query(
+      "UPDATE report_embedding_versions SET model_version = 'legacy-v1' WHERE report_id = $1 AND modality = 'TEXT' AND is_active = TRUE",
+      [foundId],
+    );
 
     // Incompatible version must NOT match lostId even though dimensions are both 384
     const incompatibleResult = await processReportMatching(lostId);

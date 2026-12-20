@@ -30,7 +30,7 @@ export interface CandidateScoringInput {
     incidentDate: string;
     locationDescription: string;
   };
-  textSimilarity: number;
+  textSimilarity: number | null;
   imageSimilarity: number | null;
   distanceMeters: number | null;
 }
@@ -74,7 +74,7 @@ function computeTemporalScore(dateA: string, dateB: string): { score: number; di
 }
 
 export function scoreMatchCandidate(input: CandidateScoringInput): ScoredCandidate {
-  const textScore = clamp01(input.textSimilarity);
+  const textScore = input.textSimilarity !== null ? clamp01(input.textSimilarity) : null;
   const imageScore = input.imageSimilarity !== null ? clamp01(input.imageSimilarity) : null;
   const categoryScore = computeCategoryScore(input.lost.category, input.found.category);
   const { score: temporalScore, diffDays } = computeTemporalScore(
@@ -124,12 +124,16 @@ export function scoreMatchCandidate(input: CandidateScoringInput): ScoredCandida
     score: number;
     weight: number;
   }> = [
-    { key: "text", score: textScore, weight: DEFAULT_SIGNAL_WEIGHTS.text },
     { key: "category", score: categoryScore, weight: DEFAULT_SIGNAL_WEIGHTS.category },
     { key: "temporal", score: temporalScore, weight: DEFAULT_SIGNAL_WEIGHTS.temporal },
   ];
 
   const missingSignals: string[] = [];
+  if (textScore !== null) {
+    activeSignals.push({ key: "text", score: textScore, weight: DEFAULT_SIGNAL_WEIGHTS.text });
+  } else {
+    missingSignals.push("text_similarity");
+  }
   if (imageScore !== null) {
     activeSignals.push({ key: "image", score: imageScore, weight: DEFAULT_SIGNAL_WEIGHTS.image });
   } else {
@@ -160,7 +164,7 @@ export function scoreMatchCandidate(input: CandidateScoringInput): ScoredCandida
   // Build explainable reasons
   const explanations: MatchExplanation[] = [];
 
-  if (textScore >= 0.45) {
+  if (textScore !== null && textScore >= 0.45) {
     explanations.push({
       signal: "text",
       reason: "Item titles and descriptions share strong semantic similarity.",
@@ -179,7 +183,7 @@ export function scoreMatchCandidate(input: CandidateScoringInput): ScoredCandida
   if (imageScore !== null && imageScore >= 0.6) {
     explanations.push({
       signal: "image",
-      reason: "Uploaded item photographs show visual color/luminance similarity.",
+      reason: "Uploaded item photographs show strong visual similarity.",
       contribution: clamp01((imageScore * DEFAULT_SIGNAL_WEIGHTS.image) / totalWeight),
     });
   }
@@ -219,7 +223,7 @@ export function scoreMatchCandidate(input: CandidateScoringInput): ScoredCandida
 
   return {
     scores: {
-      textScore,
+      textScore: textScore ?? 0,
       imageScore,
       categoryScore,
       attributeScore,

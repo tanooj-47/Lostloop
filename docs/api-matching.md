@@ -1,49 +1,72 @@
-# LostLoop Phase 8 — Pretrained AI Models, pgvector Retrieval & Evaluation
+# LostLoop Phase 8 & 8.1 — Multimodal AI Retrieval, Safe Versioned Re-Embedding & Evaluation
 
-This document describes the upgraded Phase 8 multimodal matching engine: pretrained Sentence Transformers & CLIP models, versioned pgvector HNSW retrieval, resumable re-embedding, and measured evaluation results.
+This document describes the LostLoop multimodal matching engine (`hybrid-v1`), upgraded in Phase 8 with pretrained Sentence Transformers & CLIP models and in Phase 8.1 with independent multimodal pgvector candidate retrieval, safe atomic embedding activation, and expanded held-out + PostgreSQL retrieval evaluation.
 
-## 1. Selected Pretrained Models & Why
+## 1. Selected Pretrained Models & Measured CPU Latency
 
 | Modality | Default Provider | Model | Model Version | Dimensions | CPU Latency (Measured) | Why Selected |
 |---|---|---|---|---|---|---|
-| **Text** | `sentence_transformers` | `sentence-transformers/all-MiniLM-L6-v2` | `all-MiniLM-L6-v2@v1` | `384` | `18.51 ms` mean | Compact (~90 MB), strong semantic paraphrase/synonym retrieval (`wallet` ↔ `billfold`, `earbuds` ↔ `AirPods`), fast CPU inference, 384-dim unit L2 vectors. |
-| **Image** | `clip_transformers` | `openai/clip-vit-base-patch32` | `clip-vit-base-patch32@v1` | `512` | `96.54 ms` mean | Standard multimodal vision encoder (`CLIPVisionModelWithProjection`) feasible on 16-thread CPU without GPU, captures object shape/material/color across multiple report images. |
+| **Text** | `sentence_transformers` | `sentence-transformers/all-MiniLM-L6-v2` | `all-MiniLM-L6-v2@v1` | `384` | `10.32 ms` mean | Compact (~90 MB), strong semantic paraphrase/synonym retrieval (`wallet` ↔ `billfold`, `earbuds` ↔ `AirPods`), fast CPU inference, 384-dim unit L2 vectors. |
+| **Image** | `clip_transformers` | `openai/clip-vit-base-patch32` | `clip-vit-base-patch32@v1` | `512` | `49.22 ms` mean | Standard multimodal vision encoder (`CLIPVisionModelWithProjection`) feasible on CPU without GPU, captures object shape/material/color across multiple report images. |
 
 - **Model Loading & Startup**: Models are loaded once at FastAPI startup (`AI_PRELOAD_MODELS=true`) via `services/ai/app/services/embeddings/registry.py` and cached in memory across requests.
 - **Explicit Fallback Policy**: `local_semantic` (`local-hash-v1`) and `local_visual` (`local-hist-v1`) remain available *only* when explicitly configured via `AI_TEXT_PROVIDER` / `AI_IMAGE_PROVIDER`. Model load failures return HTTP `502` and mark `/health` as `"degraded"` rather than silently masquerading a fallback vector as a pretrained model embedding.
 - **No Facial Recognition**: CLIP is used strictly for lost/found object similarity; no biometric or facial recognition is implemented.
 
-## 2. Embedding Versioning, Multi-Image Pooling & HNSW Retrieval (`0008_ai_versioned_embeddings.sql`)
+## 2. Genuine Multimodal Candidate Retrieval (`apps/api/src/services/matching/retrieval.ts`)
 
-- `report_embeddings` tracks `text_provider`, `text_model`, `text_model_version`, `text_dimensions`, `image_provider`, `image_model`, `image_model_version`, `image_dimensions`, and `embedding_status` (`PENDING`, `READY`, `FAILED`).
-- **Version Isolation**: Candidate retrieval strictly filters on `re.text_model`, `re.text_model_version`, `re.text_dimensions`, and `re.embedding_status = 'READY'` (and likewise `image_model` + `image_model_version` + `image_dimensions` for image similarity) so legacy prototype vectors (`legacy-v1`) and new pretrained vectors are never mixed.
+Instead of retrieving candidates by text similarity alone and only using image similarity during reranking, `processReportMatching` runs **two independent pgvector retrieval paths** against `report_embedding_versions`:
+
+1. **Path A — Text Candidate Retrieval**: Retrieves up to `textCandidateLimit = 50` eligible opposite-type `OPEN` reports matching the active text `model`, `model_version`, and `dimensions` ordered by cosine distance (`(vector_data::vector(384)) <=> $1::vector(384)`).
+2. **Path B — Image Candidate Retrieval**: Retrieves up to `imageCandidateLimit = 50` eligible opposite-type `OPEN` reports matching the active image `model`, `model_version`, and `dimensions` ordered by cosine distance (`(vector_data::vector(512)) <=> $1::vector(512)`).
+3. **Deterministic Multimodal Union (`mergeMultimodalCandidates`)**: Deduplicates by report ID up to `mergedCandidateLimit = 75`, preserving `retrievalSource` (`TEXT_ONLY`, `IMAGE_ONLY`, or `BOTH`) so visually strong matches with sparse or non-overlapping text are never dropped before hybrid scoring. Complementary similarities (e.g., text similarity for `IMAGE_ONLY` leads when available) are filled in one batched query prior to `scoreMatchCandidate`.
+
+## 3. Safe Versioned Re-Embedding & Atomic Activation (`0009_versioned_embeddings_safe.sql`)
+
+- `report_embedding_versions` stores per-modality rows `(report_id, modality, provider, model, model_version, dimensions, content_hash, vector_data, status, is_active, error_message)` with a partial unique index `uq_rev_active_per_modality` enforcing at most one `is_active = TRUE` row per `(report_id, modality)`.
+- **Two-Phase Atomic Swap (`stageAndActivateEmbedding`)**:
+  1. Validates that the vector is finite (no `NaN`/`Infinity`) and matches `dimensions`.
+  2. Stages the new version with `status = 'STAGED', is_active = FALSE` outside the swap.
+  3. Inside a database transaction (`BEGIN` ... `COMMIT`), deactivates the previous `is_active = TRUE` row for `(report_id, modality)` and sets the new version to `status = 'READY', is_active = TRUE`.
+  4. If inference, validation, or DB staging fails, the existing active `READY` embedding remains `is_active = TRUE` and usable for matching.
+- **Independent Modality Upgrades & Notification Safety**:
+  - `POST /api/v1/reports/reembed` (`requireAuth`, `requireCsrf`, `requireRole("MODERATOR", "ADMIN")`) calls `reembedOutdatedReports({ batchSize, modality })` supporting `"TEXT"`, `"IMAGE"`, or `"BOTH"`.
+  - Re-embedding passes `skipNotifications: true` so model upgrades and resumable batch runs emit **zero duplicate user notifications**.
 - **pgvector Partial HNSW Indexes**:
-  - `idx_report_embeddings_text_minilm_hnsw`: HNSW cosine index on `(text_embedding::vector(384))` where `text_model = 'sentence-transformers/all-MiniLM-L6-v2'`.
-  - `idx_report_embeddings_image_clip_hnsw`: HNSW cosine index on `(image_embedding::vector(512))` where `image_model = 'openai/clip-vit-base-patch32'`.
-  - Verified with `EXPLAIN` (`SET enable_seqscan = off`) to use `Index Scan using idx_report_embeddings_text_minilm_hnsw`.
-- **Multi-Image Pooling**: Reports with multiple photos embed each image via CLIP, average the L2-normalized vectors, and re-normalize to unit length, keyed by `sha256(storage_keys.join("|"))` in `image_content_hash`.
+  - `idx_rev_text_minilm_hnsw` (384-dim `sentence-transformers/all-MiniLM-L6-v2`) and `idx_rev_image_clip_hnsw` (512-dim `openai/clip-vit-base-patch32`) on `report_embedding_versions`, plus `idx_rev_lookup` for exact active-version filtering.
 
-## 3. Controlled Resumable Re-Embedding
+## 4. Expanded Evaluation & Live PostgreSQL/pgvector Benchmark (`services/ai/eval/`)
 
-- `POST /api/v1/reports/reembed` (protected by `requireAuth`, `requireCsrf`, `requireRole("MODERATOR", "ADMIN")`) triggers `reembedOutdatedReports({ batchSize })`.
-- Processes `OPEN`, non-deleted reports whose `report_embeddings` row is missing, not `READY`, or uses an older `text_model` / `text_model_version`. Repeated runs are idempotent (`scanned: 0` once caught up) and safe to resume after interruption.
+### 4.1 Dataset Splits & Visual Corpus Disclosure
 
-## 4. Hybrid Ranking & Ablation Evaluation (`services/ai/eval/`)
+- `DEV`: 2 queries, 4 candidates (`services/ai/eval/dataset.py`).
+- `VALIDATION`: 24 queries, 100 candidates.
+- `HELD_OUT_TEST`: **120 queries, 520 candidates** across all 8 valid LostLoop categories (`ELECTRONICS`, `DOCUMENTS`, `KEYS`, `WALLET_BAG`, `CLOTHING`, `ACCESSORIES`, `BOOKS`, `OTHER`), including `strong_multimodal` (60), `image_only_sparse_text` (24), `text_only_no_image` (24), and `partial_metadata_multimodal` (12), plus 400 near-miss/cross-item distractors.
+- **Visual Corpus**: All images are deterministic synthetic renders (`synthetic_pil_224x224` generated via `render_synthetic_item_image`) for 100% reproducibility and zero third-party licensing ambiguity; real-world smartphone photos with cluttered backgrounds and lighting variations will have higher variance than synthetic renders.
 
-Evaluation dataset (`services/ai/eval/dataset.py`) separates a development split (`DEV_QUERIES`) from a held-out evaluation split (`HELD_OUT_QUERIES`, 6 queries × 9 candidates) using deterministic synthetic item images and anonymized descriptions covering synonyms, hard negatives, missing images, incomplete descriptions, and missing metadata.
+### 4.2 Ranking Ablation Results (`services/ai/eval/results.json`, 120 Held-Out Queries × 520 Candidates)
 
-Measured held-out ablation results (`services/ai/eval/results.json`):
+| Mode | Precision@1 | Precision@3 | Recall@3 | Recall@5 | MRR |
+|---|---|---|---|---|---|
+| `text_only` | `0.3333` | `0.2361` | `0.7083` | `0.8833` | `0.5557` |
+| `image_only` | `0.1417` | `0.1361` | `0.4083` | `0.6833` | `0.3461` |
+| `metadata_only` | `0.1333` | `0.1333` | `0.4000` | `0.5750` | `0.3214` |
+| `text_plus_image` | `0.3417` | `0.2417` | `0.7250` | `0.9333` | `0.5686` |
+| `hybrid_v1_45_20` | `0.3167` | `0.2306` | `0.6917` | `0.9000` | `0.5445` |
+| `hybrid_hypothesis_35_35` | `0.3167` | `0.2306` | `0.6917` | `0.9000` | `0.5450` |
 
-| Mode | Precision@1 | Precision@3 | Recall@3 | MRR |
-|---|---|---|---|---|
-| `text_only` | `1.0000` | `0.3333` | `1.0000` | `1.0000` |
-| `image_only` | `0.8333` | `0.2778` | `0.8333` | `0.8667` |
-| `metadata_only` | `1.0000` | `0.3333` | `1.0000` | `1.0000` |
-| `text_plus_image` | `1.0000` | `0.3333` | `1.0000` | `1.0000` |
-| `hybrid_v1_45_20` (`text 0.45, img 0.20, cat 0.15, attr 0.10, geo 0.05, temp 0.05`) | `1.0000` | `0.3333` | `1.0000` | `1.0000` |
-| `hybrid_hypothesis_35_35` (`text 0.35, img 0.35, cat 0.15, geo 0.10, temp 0.05`) | `1.0000` | `0.3333` | `1.0000` | `1.0000` |
+### 4.3 Live PostgreSQL/pgvector Retrieval Evaluation (`apps/api/src/eval/run-pgvector-eval.ts`, `pgvector-results.json`)
 
-- **Limitations**: Synthetic evaluation split is small (6 held-out queries, 9 candidates) and uses rendered geometric item icons rather than real-world cluttered photographs; real-world noise, lighting, and occlusion will lower `image_only` and `text_only` scores compared to synthetic benchmarks. `hybrid-v1` is retained over the `35/35` hypothesis because it preserves explicit brand/color contradiction penalties (`-0.12`).
+| Metric | Measured Value |
+|---|---|
+| `Text Recall@10` / `Recall@25` / `Recall@50` | `1.0000` / `1.0000` / `1.0000` |
+| `Image Recall@10` / `Recall@25` / `Recall@50` (96 image queries) | `1.0000` / `1.0000` / `1.0000` |
+| `Merged Recall@75` (120 queries) | `1.0000` |
+| Discovery breakdown (`TEXT_ONLY` / `IMAGE_ONLY` / `BOTH` / `MISSED`) | `20.0%` (24) / `0.0%` (0) / `80.0%` (96) / `0.0%` (0) |
+| Mean candidate counts (`text` / `image` / `merged`) | `50.0` / `50.0` / `65.53` |
+| Live PostgreSQL query latency (`text mean / p95`, `image mean / p95`) | `2.23 ms / 3.06 ms`, `2.98 ms / 4.59 ms` |
+
+- **Query Planner Observation (`EXPLAIN (ANALYZE, BUFFERS)`)**: On the 520-candidate corpus (with default `enable_seqscan = on`, as well as with `enable_seqscan = off`), PostgreSQL's planner chose `Bitmap Index Scan on idx_rev_lookup` + `top-N heapsort` (`Execution Time: 1.417 ms`–`1.532 ms` for image, `0.756 ms` for text) because scanning ~400–520 filtered rows in shared buffers is faster than HNSW graph traversal at this table size. The partial HNSW indexes (`idx_rev_text_minilm_hnsw`, `idx_rev_image_clip_hnsw`) are present and aligned with the query predicates for larger production row counts.
 
 ## 5. REST Endpoints (`/api/v1`)
 
@@ -55,4 +78,4 @@ Measured held-out ablation results (`services/ai/eval/results.json`):
 | `PATCH` | `/api/v1/matches/:id/dismiss` | Dismiss a match (`DISMISSED`). |
 | `GET` | `/api/v1/reports/:id/matches` | List matches associated with an owned report. |
 | `POST` | `/api/v1/reports/:id/matches/refresh` | Trigger controlled reprocessing for an owned `OPEN` report. |
-| `POST` | `/api/v1/reports/reembed` | (`MODERATOR`/`ADMIN`) Resumable batch re-embedding for outdated/missing report vectors. |
+| `POST` | `/api/v1/reports/reembed` | (`MODERATOR`/`ADMIN`) Resumable batch re-embedding (`batchSize`, `modality`). |

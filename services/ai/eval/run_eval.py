@@ -1,7 +1,8 @@
-"""Reproducible evaluation and ablation benchmark for LostLoop Phase 8."""
+"""Reproducible evaluation and ablation benchmark for LostLoop Phase 8.1."""
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import math
@@ -11,8 +12,13 @@ from pathlib import Path
 from app.core.config import get_settings
 from app.services.embeddings.registry import get_image_embedder, get_text_embedder
 from eval.dataset import (
+    DEV_CANDIDATES,
+    DEV_QUERIES,
     HELD_OUT_CANDIDATES,
     HELD_OUT_QUERIES,
+    VALIDATION_CANDIDATES,
+    VALIDATION_QUERIES,
+    EvalQuery,
     EvalReport,
     render_synthetic_item_image,
 )
@@ -128,18 +134,19 @@ def _score_mode(
     return max(0.0, raw - contradictions * 0.12)
 
 
-async def run_evaluation() -> dict[str, object]:
-    settings = get_settings()
-    text_embedder = get_text_embedder()
-    image_embedder = get_image_embedder()
-
-    all_reports = list(HELD_OUT_CANDIDATES) + [q.query for q in HELD_OUT_QUERIES]
+async def _embed_split(
+    reports: list[EvalReport],
+    text_embedder,
+    image_embedder,
+) -> tuple[dict[str, list[float]], dict[str, list[float]], list[float], list[float]]:
     text_vecs: dict[str, list[float]] = {}
     img_vecs: dict[str, list[float]] = {}
     text_latencies_ms: list[float] = []
     img_latencies_ms: list[float] = []
+    # Cache rendered image embeddings by image_spec so identical synthetic renders aren't re-encoded 100x
+    img_spec_cache: dict[str, list[float]] = {}
 
-    for rep in all_reports:
+    for rep in reports:
         t0 = time.perf_counter()
         text_vecs[rep.report_id] = list(await text_embedder.embed_text(_compose_text(rep)))
         text_latencies_ms.append((time.perf_counter() - t0) * 1000.0)
@@ -147,22 +154,30 @@ async def run_evaluation() -> dict[str, object]:
         if image_embedder is not None and rep.image_specs:
             per_img: list[list[float]] = []
             for spec in rep.image_specs:
-                raw_bytes = render_synthetic_item_image(spec)
-                t1 = time.perf_counter()
-                per_img.append(list(await image_embedder.embed_image_bytes(raw_bytes)))
-                img_latencies_ms.append((time.perf_counter() - t1) * 1000.0)
+                if spec in img_spec_cache:
+                    per_img.append(img_spec_cache[spec])
+                else:
+                    raw_bytes = render_synthetic_item_image(spec)
+                    t1 = time.perf_counter()
+                    vec = list(await image_embedder.embed_image_bytes(raw_bytes))
+                    img_latencies_ms.append((time.perf_counter() - t1) * 1000.0)
+                    img_spec_cache[spec] = vec
+                    per_img.append(vec)
             avg = [sum(col) / len(per_img) for col in zip(*per_img)]
             img_vecs[rep.report_id] = _l2_normalize(avg)
 
-    modes = [
-        "text_only",
-        "image_only",
-        "metadata_only",
-        "text_plus_image",
-        "hybrid_v1_45_20",
-        "hybrid_hypothesis_35_35",
-    ]
+    return text_vecs, img_vecs, text_latencies_ms, img_latencies_ms
+
+
+def _eval_queries(
+    queries: tuple[EvalQuery, ...],
+    candidates: tuple[EvalReport, ...],
+    text_vecs: dict[str, list[float]],
+    img_vecs: dict[str, list[float]],
+    modes: list[str],
+) -> dict[str, dict[str, float]]:
     ablations: dict[str, dict[str, float]] = {}
+    n = float(len(queries))
 
     for mode in modes:
         p_at_1 = 0.0
@@ -171,13 +186,12 @@ async def run_evaluation() -> dict[str, object]:
         r_at_3 = 0.0
         r_at_5 = 0.0
         mrr = 0.0
-        n = float(len(HELD_OUT_QUERIES))
 
-        for item in HELD_OUT_QUERIES:
+        for item in queries:
             q = item.query
             rel = set(item.relevant_ids)
             scored: list[tuple[str, float]] = []
-            for cand in HELD_OUT_CANDIDATES:
+            for cand in candidates:
                 if cand.category != q.category and cand.category != "OTHER" and q.category != "OTHER":
                     continue
                 t_sim = _cosine(text_vecs[q.report_id], text_vecs[cand.report_id])
@@ -216,7 +230,104 @@ async def run_evaluation() -> dict[str, object]:
             "mrr": round(mrr / n, 4),
         }
 
+    return ablations
+
+
+async def run_evaluation(export_vectors_path: str | None = None) -> dict[str, object]:
+    settings = get_settings()
+    text_embedder = get_text_embedder()
+    image_embedder = get_image_embedder()
+
+    modes = [
+        "text_only",
+        "image_only",
+        "metadata_only",
+        "text_plus_image",
+        "hybrid_v1_45_20",
+        "hybrid_hypothesis_35_35",
+    ]
+
+    val_reports = list(VALIDATION_CANDIDATES) + [q.query for q in VALIDATION_QUERIES]
+    val_t, val_i, _, _ = await _embed_split(val_reports, text_embedder, image_embedder)
+    val_ablations = _eval_queries(
+        VALIDATION_QUERIES,
+        VALIDATION_CANDIDATES,
+        val_t,
+        val_i,
+        ["hybrid_v1_45_20", "hybrid_hypothesis_35_35"],
+    )
+
+    test_reports = list(HELD_OUT_CANDIDATES) + [q.query for q in HELD_OUT_QUERIES]
+    test_t, test_i, text_latencies_ms, img_latencies_ms = await _embed_split(
+        test_reports, text_embedder, image_embedder
+    )
+    test_ablations = _eval_queries(
+        HELD_OUT_QUERIES,
+        HELD_OUT_CANDIDATES,
+        test_t,
+        test_i,
+        modes,
+    )
+
+    if export_vectors_path:
+        export_payload = {
+            "models": {
+                "text_provider": settings.text_provider,
+                "text_model": text_embedder.model_name,
+                "text_model_version": text_embedder.model_version,
+                "text_dimensions": text_embedder.dimensions,
+                "image_provider": settings.image_provider,
+                "image_model": image_embedder.model_name if image_embedder else None,
+                "image_model_version": image_embedder.model_version if image_embedder else None,
+                "image_dimensions": image_embedder.dimensions if image_embedder else None,
+            },
+            "candidates": [
+                {
+                    "report_id": c.report_id,
+                    "report_type": c.report_type,
+                    "title": c.title,
+                    "description": c.description,
+                    "category": c.category,
+                    "brand": c.brand,
+                    "color": c.color,
+                    "days_offset": c.days_offset,
+                    "distance_km": c.distance_km,
+                    "text_vector": test_t[c.report_id],
+                    "image_vector": test_i.get(c.report_id),
+                }
+                for c in HELD_OUT_CANDIDATES
+            ],
+            "queries": [
+                {
+                    "report_id": q.query.report_id,
+                    "report_type": q.query.report_type,
+                    "title": q.query.title,
+                    "description": q.query.description,
+                    "category": q.query.category,
+                    "brand": q.query.brand,
+                    "color": q.query.color,
+                    "days_offset": q.query.days_offset,
+                    "distance_km": q.query.distance_km,
+                    "case_type": q.case_type,
+                    "relevant_ids": list(q.relevant_ids),
+                    "text_vector": test_t[q.query.report_id],
+                    "image_vector": test_i.get(q.query.report_id),
+                }
+                for q in HELD_OUT_QUERIES
+            ],
+        }
+        Path(export_vectors_path).write_text(json.dumps(export_payload), encoding="utf-8")
+
     report = {
+        "dataset_splits": {
+            "dev_queries": len(DEV_QUERIES),
+            "dev_candidates": len(DEV_CANDIDATES),
+            "validation_queries": len(VALIDATION_QUERIES),
+            "validation_candidates": len(VALIDATION_CANDIDATES),
+            "held_out_queries": len(HELD_OUT_QUERIES),
+            "held_out_candidates": len(HELD_OUT_CANDIDATES),
+            "visual_corpus": "synthetic_pil_224x224",
+        },
         "models": {
             "text_provider": settings.text_provider,
             "text_model": text_embedder.model_name,
@@ -235,7 +346,8 @@ async def run_evaluation() -> dict[str, object]:
             if img_latencies_ms
             else 0.0,
         },
-        "ablations": ablations,
+        "validation_ablations": val_ablations,
+        "ablations": test_ablations,
     }
 
     out_path = Path(__file__).resolve().parent / "results.json"
@@ -244,5 +356,8 @@ async def run_evaluation() -> dict[str, object]:
 
 
 if __name__ == "__main__":
-    result = asyncio.run(run_evaluation())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--export-vectors", type=str, default=None)
+    args = parser.parse_args()
+    result = asyncio.run(run_evaluation(export_vectors_path=args.export_vectors))
     print(json.dumps(result, indent=2))

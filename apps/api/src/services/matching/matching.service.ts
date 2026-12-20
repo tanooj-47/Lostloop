@@ -19,6 +19,13 @@ import { getPool } from "../../db/pool.js";
 import { AppError } from "../../errors/app-error.js";
 import { getAiClient } from "../ai-client.js";
 import { getStorageProvider } from "../storage/index.js";
+import {
+  DEFAULT_RETRIEVAL_CONFIG,
+  deactivateActiveEmbedding,
+  mergeMultimodalCandidates,
+  stageAndActivateEmbedding,
+  type RawRetrievedCandidate,
+} from "./retrieval.js";
 import { ALGORITHM_VERSION, scoreMatchCandidate } from "./scoring.js";
 
 interface ReportForMatchingRow {
@@ -42,36 +49,18 @@ interface PrimaryImageRow {
   mime_type: string;
 }
 
-interface EmbeddingRow {
-  report_id: string;
+interface EmbeddingVersionRow {
+  id: string;
+  modality: "TEXT" | "IMAGE";
+  provider: string;
+  model: string;
+  model_version: string;
+  dimensions: number;
   content_hash: string;
-  text_provider: string;
-  text_model: string;
-  text_model_version: string;
-  text_dimensions: number;
-  text_embedding_text: string;
-  image_provider: string | null;
-  image_model: string | null;
-  image_model_version: string | null;
-  image_dimensions: number | null;
-  image_embedding_text: string | null;
-  image_content_hash: string | null;
-  embedding_status: "PENDING" | "READY" | "FAILED";
+  vector_text: string;
 }
 
-interface CandidateRow {
-  id: string;
-  report_type: ReportType;
-  category: ReportCategory;
-  item_brand: string | null;
-  item_color: string | null;
-  location_description: string;
-  incident_date: Date | string;
-  content_hash: string;
-  text_similarity: number;
-  image_similarity: number | null;
-  distance_meters: number | null;
-}
+type CandidateRow = RawRetrievedCandidate;
 
 interface MatchJoinedRow {
   id: string;
@@ -270,11 +259,23 @@ function mapMatchRow(
 
 export async function processReportMatching(
   reportId: string,
-  options?: { force?: boolean },
+  options?: {
+    force?: boolean;
+    skipNotifications?: boolean;
+    modality?: "TEXT" | "IMAGE" | "BOTH";
+    textLimit?: number;
+    imageLimit?: number;
+    mergedLimit?: number;
+  },
 ): Promise<{ processed: boolean; matchesUpserted: number }> {
   const pool = getPool();
   const env = getEnv();
   const force = Boolean(options?.force);
+  const skipNotifications = Boolean(options?.skipNotifications);
+  const modalityScope = options?.modality ?? "BOTH";
+  const textLimit = options?.textLimit ?? DEFAULT_RETRIEVAL_CONFIG.textCandidateLimit;
+  const imageLimit = options?.imageLimit ?? DEFAULT_RETRIEVAL_CONFIG.imageCandidateLimit;
+  const mergedLimit = options?.mergedLimit ?? DEFAULT_RETRIEVAL_CONFIG.mergedCandidateLimit;
 
   const reportRes = await pool.query<ReportForMatchingRow>(
     `SELECT id, user_id, report_type, title, description, category,
@@ -299,50 +300,43 @@ export async function processReportMatching(
   );
   const imageKeys = imagesRes.rows.map((r) => r.storage_key);
   const contentHash = computeContentHash(report, imageKeys);
+  const textContentHash = computeContentHash(report, []);
   const imageHash =
     imageKeys.length > 0
       ? crypto.createHash("sha256").update(imageKeys.join("|")).digest("hex")
       : null;
 
-  const existingEmbRes = await pool.query<EmbeddingRow>(
-    `SELECT report_id, content_hash, text_provider, text_model, text_model_version, text_dimensions,
-            text_embedding::text AS text_embedding_text,
-            image_provider, image_model, image_model_version, image_dimensions,
-            image_embedding::text AS image_embedding_text,
-            image_content_hash, embedding_status
-     FROM report_embeddings
-     WHERE report_id = $1`,
+  const activeVersionsRes = await pool.query<EmbeddingVersionRow>(
+    `SELECT id, modality, provider, model, model_version, dimensions, content_hash,
+            vector_data::text AS vector_text
+     FROM report_embedding_versions
+     WHERE report_id = $1 AND is_active = TRUE AND status = 'READY'`,
     [reportId],
   );
-  const existingEmb = existingEmbRes.rows[0];
+  const activeText = activeVersionsRes.rows.find((r) => r.modality === "TEXT") ?? null;
+  const activeImage = activeVersionsRes.rows.find((r) => r.modality === "IMAGE") ?? null;
 
-  let textProvider: string;
-  let textModel: string;
-  let textModelVersion: string;
-  let textDimensions: number;
-  let textVectorText: string;
+  let textProvider: string | null = activeText?.provider ?? null;
+  let textModel: string | null = activeText?.model ?? null;
+  let textModelVersion: string | null = activeText?.model_version ?? null;
+  let textDimensions: number | null = activeText?.dimensions ?? null;
+  let textVectorText: string | null = activeText?.vector_text ?? null;
 
-  let imageProvider: string | null = existingEmb?.image_provider ?? null;
-  let imageModel: string | null = existingEmb?.image_model ?? null;
-  let imageModelVersion: string | null = existingEmb?.image_model_version ?? null;
-  let imageDimensions: number | null = existingEmb?.image_dimensions ?? null;
-  let imageVectorText: string | null = existingEmb?.image_embedding_text ?? null;
-  let storedImageHash: string | null = existingEmb?.image_content_hash ?? null;
+  let imageProvider: string | null = activeImage?.provider ?? null;
+  let imageModel: string | null = activeImage?.model ?? null;
+  let imageModelVersion: string | null = activeImage?.model_version ?? null;
+  let imageDimensions: number | null = activeImage?.dimensions ?? null;
+  let imageVectorText: string | null = activeImage?.vector_text ?? null;
+  let storedImageHash: string | null = activeImage?.content_hash ?? null;
 
   const aiClient = getAiClient();
+  let embeddingsUpdated = false;
 
-  if (
-    existingEmb &&
-    existingEmb.content_hash === contentHash &&
-    existingEmb.embedding_status === "READY" &&
-    !force
-  ) {
-    textProvider = existingEmb.text_provider;
-    textModel = existingEmb.text_model;
-    textModelVersion = existingEmb.text_model_version;
-    textDimensions = existingEmb.text_dimensions;
-    textVectorText = existingEmb.text_embedding_text;
-  } else {
+  const shouldGenerateText =
+    (modalityScope === "TEXT" || modalityScope === "BOTH") &&
+    (!activeText || activeText.content_hash !== textContentHash || force);
+
+  if (shouldGenerateText) {
     const textResult = await aiClient.embedText({
       title: report.title,
       description: report.description,
@@ -350,69 +344,107 @@ export async function processReportMatching(
       itemBrand: report.item_brand,
       itemColor: report.item_color,
     });
+    const nextTextLiteral = toVectorLiteral(textResult.vector);
+    const nextTextVersion = textResult.modelVersion ?? "v1";
+    await stageAndActivateEmbedding({
+      reportId,
+      modality: "TEXT",
+      provider: textResult.provider,
+      model: textResult.model,
+      modelVersion: nextTextVersion,
+      dimensions: textResult.dimensions,
+      contentHash: textContentHash,
+      vector: textResult.vector,
+      vectorLiteral: nextTextLiteral,
+    });
     textProvider = textResult.provider;
     textModel = textResult.model;
-    textModelVersion = textResult.modelVersion ?? "v1";
+    textModelVersion = nextTextVersion;
     textDimensions = textResult.dimensions;
-    textVectorText = toVectorLiteral(textResult.vector);
+    textVectorText = nextTextLiteral;
+    embeddingsUpdated = true;
+  }
 
-    if (imagesRes.rows.length === 0) {
-      imageProvider = null;
-      imageModel = null;
-      imageModelVersion = null;
-      imageDimensions = null;
-      imageVectorText = null;
-      storedImageHash = null;
-    } else if (storedImageHash !== imageHash || force || !imageVectorText) {
-      try {
-        const imageVectors: number[][] = [];
-        let lastImgProvider: string | null = null;
-        let lastImgModel: string | null = null;
-        let lastImgVersion: string | null = null;
-
-        for (const imgRow of imagesRes.rows) {
-          const buffer = await getStorageProvider().readImage(imgRow.storage_key);
-          const imgResult = await aiClient.embedImage(buffer, imgRow.mime_type);
-          if (
-            imageVectors.length === 0 ||
-            imgResult.vector.length === imageVectors[0]!.length
-          ) {
-            imageVectors.push(imgResult.vector);
-            lastImgProvider = imgResult.provider;
-            lastImgModel = imgResult.model;
-            lastImgVersion = imgResult.modelVersion ?? "v1";
-          }
-        }
-
-        if (imageVectors.length > 0) {
-          const dims = imageVectors[0]!.length;
-          const pooled = new Array<number>(dims).fill(0);
-          for (const vec of imageVectors) {
-            for (let i = 0; i < dims; i++) {
-              pooled[i]! += vec[i]!;
-            }
-          }
-          const norm = Math.sqrt(pooled.reduce((acc, v) => acc + v * v, 0));
-          const normalized = norm > 1e-12 ? pooled.map((v) => v / norm) : pooled;
-
-          imageProvider = lastImgProvider;
-          imageModel = lastImgModel;
-          imageModelVersion = lastImgVersion;
-          imageDimensions = dims;
-          imageVectorText = toVectorLiteral(normalized);
-          storedImageHash = imageHash;
-        }
-      } catch (err) {
-        logger.warn({ err, reportId }, "Image embedding skipped; continuing with text/metadata");
-        imageProvider = null;
-        imageModel = null;
-        imageModelVersion = null;
-        imageDimensions = null;
-        imageVectorText = null;
-        storedImageHash = null;
-      }
+  if (imagesRes.rows.length === 0) {
+    if (activeImage) {
+      await deactivateActiveEmbedding(reportId, "IMAGE");
+      embeddingsUpdated = true;
     }
+    imageProvider = null;
+    imageModel = null;
+    imageModelVersion = null;
+    imageDimensions = null;
+    imageVectorText = null;
+    storedImageHash = null;
+  } else if (
+    (modalityScope === "IMAGE" || modalityScope === "BOTH") &&
+    (!activeImage || activeImage.content_hash !== imageHash || force)
+  ) {
+    try {
+      const imageVectors: number[][] = [];
+      let lastImgProvider: string | null = null;
+      let lastImgModel: string | null = null;
+      let lastImgVersion: string | null = null;
 
+      for (const imgRow of imagesRes.rows) {
+        const buffer = await getStorageProvider().readImage(imgRow.storage_key);
+        const imgResult = await aiClient.embedImage(buffer, imgRow.mime_type);
+        if (
+          imageVectors.length === 0 ||
+          imgResult.vector.length === imageVectors[0]!.length
+        ) {
+          imageVectors.push(imgResult.vector);
+          lastImgProvider = imgResult.provider;
+          lastImgModel = imgResult.model;
+          lastImgVersion = imgResult.modelVersion ?? "v1";
+        }
+      }
+
+      if (imageVectors.length > 0 && lastImgProvider && lastImgModel && imageHash) {
+        const dims = imageVectors[0]!.length;
+        const pooled = new Array<number>(dims).fill(0);
+        for (const vec of imageVectors) {
+          for (let i = 0; i < dims; i++) {
+            pooled[i]! += vec[i]!;
+          }
+        }
+        const norm = Math.sqrt(pooled.reduce((acc, v) => acc + v * v, 0));
+        const normalized = norm > 1e-12 ? pooled.map((v) => v / norm) : pooled;
+        const nextImgLiteral = toVectorLiteral(normalized);
+        const nextImgVersion = lastImgVersion ?? "v1";
+
+        await stageAndActivateEmbedding({
+          reportId,
+          modality: "IMAGE",
+          provider: lastImgProvider,
+          model: lastImgModel,
+          modelVersion: nextImgVersion,
+          dimensions: dims,
+          contentHash: imageHash,
+          vector: normalized,
+          vectorLiteral: nextImgLiteral,
+        });
+
+        imageProvider = lastImgProvider;
+        imageModel = lastImgModel;
+        imageModelVersion = nextImgVersion;
+        imageDimensions = dims;
+        imageVectorText = nextImgLiteral;
+        storedImageHash = imageHash;
+        embeddingsUpdated = true;
+      }
+    } catch (err) {
+      if (modalityScope === "IMAGE") {
+        throw err;
+      }
+      logger.warn(
+        { err, reportId },
+        "Image embedding failed; preserving previous active image embedding if present",
+      );
+    }
+  }
+
+  if (embeddingsUpdated && textVectorText && textProvider && textModel && textModelVersion && textDimensions) {
     await pool.query(
       `INSERT INTO report_embeddings (
          report_id, content_hash, text_provider, text_model, text_model_version, text_dimensions, text_embedding,
@@ -453,66 +485,183 @@ export async function processReportMatching(
   }
 
   const oppositeType: ReportType = report.report_type === "LOST" ? "FOUND" : "LOST";
+  const hasTextVec = Boolean(textVectorText && textDimensions && textModel && textModelVersion);
   const hasImageVec = Boolean(imageVectorText && imageDimensions && imageModel && imageModelVersion);
-  const useMiniLmHnsw =
-    textDimensions === 384 && textModel === "sentence-transformers/all-MiniLM-L6-v2";
-  const orderExpr = useMiniLmHnsw
-    ? "(re.text_embedding::vector(384)) <=> $1::vector(384)"
-    : "re.text_embedding <=> $1::vector";
 
-  const baseParams: unknown[] = [
-    textVectorText,
-    reportId,
-    oppositeType,
-    textDimensions,
-    report.category,
-    textModel,
-    textModelVersion,
-  ];
-  const queryParams = hasImageVec
-    ? [...baseParams, imageVectorText, imageDimensions, imageModel, imageModelVersion]
-    : baseParams;
+  let textCandidates: CandidateRow[] = [];
+  if (hasTextVec) {
+    const useMiniLmHnsw =
+      textDimensions === 384 && textModel === "sentence-transformers/all-MiniLM-L6-v2";
+    const textOrderExpr = useMiniLmHnsw
+      ? "(v.vector_data::vector(384)) <=> $1::vector(384)"
+      : "v.vector_data <=> $1::vector";
+    const textIndexFilter = useMiniLmHnsw
+      ? "v.model = 'sentence-transformers/all-MiniLM-L6-v2' AND v.dimensions = 384 AND v.model_version = $6"
+      : "v.dimensions = $4 AND v.model = $6 AND v.model_version = $7";
+    const textParams = useMiniLmHnsw
+      ? [textVectorText, reportId, oppositeType, report.category, textLimit, textModelVersion]
+      : [
+          textVectorText,
+          reportId,
+          oppositeType,
+          textDimensions,
+          report.category,
+          textModel,
+          textModelVersion,
+          textLimit,
+        ];
+    const categoryParamIdx = useMiniLmHnsw ? "$4" : "$5";
+    const limitParamIdx = useMiniLmHnsw ? "$5" : "$8";
 
-  const candidatesRes = await pool.query<CandidateRow>(
-    `SELECT
-       r.id, r.report_type, r.category, r.item_brand, r.item_color,
-       r.location_description, r.incident_date, re.content_hash,
-       GREATEST(0, 1 - (${orderExpr})) AS text_similarity,
-       ${
-         hasImageVec
-           ? `CASE
-                WHEN re.image_embedding IS NOT NULL
-                 AND re.image_dimensions = $9
-                 AND re.image_model = $10
-                 AND re.image_model_version = $11
-                THEN GREATEST(0, 1 - (re.image_embedding <=> $8::vector))
-                ELSE NULL
-              END`
-           : "NULL::double precision"
-       } AS image_similarity,
-       CASE
-         WHEN r.approximate_location IS NOT NULL AND src.approximate_location IS NOT NULL
-         THEN ST_Distance(r.approximate_location, src.approximate_location)
-         ELSE NULL
-       END AS distance_meters
-     FROM item_reports r
-     INNER JOIN report_embeddings re ON re.report_id = r.id
-     CROSS JOIN (SELECT approximate_location FROM item_reports WHERE id = $2) src
-     WHERE r.id <> $2
-       AND r.deleted_at IS NULL
-       AND r.status = 'OPEN'
-       AND r.report_type = $3
-       AND re.embedding_status = 'READY'
-       AND re.text_dimensions = $4
-       AND re.text_model = $6
-       AND re.text_model_version = $7
-       AND (r.category = $5 OR r.category = 'OTHER' OR $5 = 'OTHER')
-     ORDER BY ${orderExpr} ASC
-     LIMIT 50`,
-    queryParams,
+    const textRes = await pool.query<CandidateRow>(
+      `SELECT
+         r.id, r.report_type, r.category, r.item_brand, r.item_color,
+         r.location_description, r.incident_date, v.content_hash,
+         GREATEST(0, 1 - (${textOrderExpr})) AS text_similarity,
+         NULL::double precision AS image_similarity,
+         CASE
+           WHEN r.approximate_location IS NOT NULL AND src.approximate_location IS NOT NULL
+           THEN ST_Distance(r.approximate_location, src.approximate_location)
+           ELSE NULL
+         END AS distance_meters
+       FROM item_reports r
+       INNER JOIN report_embedding_versions v
+         ON v.report_id = r.id
+        AND v.modality = 'TEXT'
+        AND v.is_active = TRUE
+        AND v.status = 'READY'
+       CROSS JOIN (SELECT approximate_location FROM item_reports WHERE id = $2) src
+       WHERE r.id <> $2
+         AND r.deleted_at IS NULL
+         AND r.status = 'OPEN'
+         AND r.report_type = $3
+         AND ${textIndexFilter}
+         AND (r.category = ${categoryParamIdx} OR r.category = 'OTHER' OR ${categoryParamIdx} = 'OTHER')
+       ORDER BY ${textOrderExpr} ASC
+       LIMIT ${limitParamIdx}`,
+      textParams,
+    );
+    textCandidates = textRes.rows;
+  }
+
+  let imageCandidates: CandidateRow[] = [];
+  if (hasImageVec) {
+    const useClipHnsw =
+      imageDimensions === 512 && imageModel === "openai/clip-vit-base-patch32";
+    const imgOrderExpr = useClipHnsw
+      ? "(v.vector_data::vector(512)) <=> $1::vector(512)"
+      : "v.vector_data <=> $1::vector";
+    const imgIndexFilter = useClipHnsw
+      ? "v.model = 'openai/clip-vit-base-patch32' AND v.dimensions = 512 AND v.model_version = $6"
+      : "v.dimensions = $4 AND v.model = $6 AND v.model_version = $7";
+    const imgParams = useClipHnsw
+      ? [imageVectorText, reportId, oppositeType, report.category, imageLimit, imageModelVersion]
+      : [
+          imageVectorText,
+          reportId,
+          oppositeType,
+          imageDimensions,
+          report.category,
+          imageModel,
+          imageModelVersion,
+          imageLimit,
+        ];
+    const categoryParamIdx = useClipHnsw ? "$4" : "$5";
+    const limitParamIdx = useClipHnsw ? "$5" : "$8";
+
+    const imgRes = await pool.query<CandidateRow>(
+      `SELECT
+         r.id, r.report_type, r.category, r.item_brand, r.item_color,
+         r.location_description, r.incident_date, v.content_hash,
+         NULL::double precision AS text_similarity,
+         GREATEST(0, 1 - (${imgOrderExpr})) AS image_similarity,
+         CASE
+           WHEN r.approximate_location IS NOT NULL AND src.approximate_location IS NOT NULL
+           THEN ST_Distance(r.approximate_location, src.approximate_location)
+           ELSE NULL
+         END AS distance_meters
+       FROM item_reports r
+       INNER JOIN report_embedding_versions v
+         ON v.report_id = r.id
+        AND v.modality = 'IMAGE'
+        AND v.is_active = TRUE
+        AND v.status = 'READY'
+       CROSS JOIN (SELECT approximate_location FROM item_reports WHERE id = $2) src
+       WHERE r.id <> $2
+         AND r.deleted_at IS NULL
+         AND r.status = 'OPEN'
+         AND r.report_type = $3
+         AND ${imgIndexFilter}
+         AND (r.category = ${categoryParamIdx} OR r.category = 'OTHER' OR ${categoryParamIdx} = 'OTHER')
+       ORDER BY ${imgOrderExpr} ASC
+       LIMIT ${limitParamIdx}`,
+      imgParams,
+    );
+    imageCandidates = imgRes.rows;
+  }
+
+  const mergedCandidates = mergeMultimodalCandidates(
+    textCandidates,
+    imageCandidates,
+    mergedLimit,
   );
 
-  const scored = candidatesRes.rows
+  // Fill complementary similarity for candidates discovered by a single modality
+  if (mergedCandidates.length > 0 && hasTextVec) {
+    const missingTextIds = mergedCandidates
+      .filter((c) => c.text_similarity === null)
+      .map((c) => c.id);
+    if (missingTextIds.length > 0) {
+      const fillTextRes = await pool.query<{ report_id: string; similarity: number }>(
+        `SELECT v.report_id,
+                GREATEST(0, 1 - (v.vector_data <=> $1::vector)) AS similarity
+         FROM report_embedding_versions v
+         WHERE v.report_id = ANY($2::uuid[])
+           AND v.modality = 'TEXT'
+           AND v.is_active = TRUE
+           AND v.status = 'READY'
+           AND v.dimensions = $3
+           AND v.model = $4
+           AND v.model_version = $5`,
+        [textVectorText, missingTextIds, textDimensions, textModel, textModelVersion],
+      );
+      const fillMap = new Map(fillTextRes.rows.map((r) => [r.report_id, Number(r.similarity)]));
+      for (const cand of mergedCandidates) {
+        if (cand.text_similarity === null && fillMap.has(cand.id)) {
+          cand.text_similarity = fillMap.get(cand.id)!;
+        }
+      }
+    }
+  }
+
+  if (mergedCandidates.length > 0 && hasImageVec) {
+    const missingImageIds = mergedCandidates
+      .filter((c) => c.image_similarity === null)
+      .map((c) => c.id);
+    if (missingImageIds.length > 0) {
+      const fillImgRes = await pool.query<{ report_id: string; similarity: number }>(
+        `SELECT v.report_id,
+                GREATEST(0, 1 - (v.vector_data <=> $1::vector)) AS similarity
+         FROM report_embedding_versions v
+         WHERE v.report_id = ANY($2::uuid[])
+           AND v.modality = 'IMAGE'
+           AND v.is_active = TRUE
+           AND v.status = 'READY'
+           AND v.dimensions = $3
+           AND v.model = $4
+           AND v.model_version = $5`,
+        [imageVectorText, missingImageIds, imageDimensions, imageModel, imageModelVersion],
+      );
+      const fillMap = new Map(fillImgRes.rows.map((r) => [r.report_id, Number(r.similarity)]));
+      for (const cand of mergedCandidates) {
+        if (cand.image_similarity === null && fillMap.has(cand.id)) {
+          cand.image_similarity = fillMap.get(cand.id)!;
+        }
+      }
+    }
+  }
+
+  const scored = mergedCandidates
     .map((candidate) => {
       const lostPart =
         report.report_type === "LOST"
@@ -551,7 +700,7 @@ export async function processReportMatching(
       const evaluation = scoreMatchCandidate({
         lost: lostPart,
         found: foundPart,
-        textSimilarity: Number(candidate.text_similarity),
+        textSimilarity: candidate.text_similarity !== null ? Number(candidate.text_similarity) : null,
         imageSimilarity: candidate.image_similarity !== null ? Number(candidate.image_similarity) : null,
         distanceMeters: candidate.distance_meters !== null ? Number(candidate.distance_meters) : null,
       });
@@ -667,6 +816,7 @@ export async function processReportMatching(
 
         if (
           newMatchId &&
+          !skipNotifications &&
           item.relevanceScore >= env.MATCH_NOTIFY_MIN_SCORE &&
           notifiedMatches < 5
         ) {
@@ -936,51 +1086,105 @@ export async function listMatchesForReport(
 
 export async function reembedOutdatedReports(options?: {
   batchSize?: number;
+  modality?: "TEXT" | "IMAGE" | "BOTH";
 }): Promise<{ scanned: number; reembedded: number; failed: number }> {
   const pool = getPool();
   const batchSize = Math.max(1, Math.min(100, options?.batchSize ?? 25));
+  const modality = options?.modality ?? "BOTH";
 
-  const sample = await getAiClient().embedText({
-    title: "probe",
-    description: "probe",
-    category: "OTHER",
-    itemBrand: null,
-    itemColor: null,
-  });
-  const activeModel = sample.model;
-  const activeVersion = sample.modelVersion ?? "v1";
+  const staleIds = new Set<string>();
 
-  const staleRes = await pool.query<{ id: string }>(
-    `SELECT r.id
-     FROM item_reports r
-     LEFT JOIN report_embeddings re ON re.report_id = r.id
-     WHERE r.deleted_at IS NULL
-       AND r.status = 'OPEN'
-       AND (
-         re.id IS NULL
-         OR re.embedding_status <> 'READY'
-         OR re.text_model <> $1
-         OR re.text_model_version <> $2
-       )
-     ORDER BY r.created_at DESC
-     LIMIT $3`,
-    [activeModel, activeVersion, batchSize],
-  );
+  if (modality === "TEXT" || modality === "BOTH") {
+    const sampleText = await getAiClient().embedText({
+      title: "probe",
+      description: "probe",
+      category: "OTHER",
+      itemBrand: null,
+      itemColor: null,
+    });
+    const activeTextModel = sampleText.model;
+    const activeTextVersion = sampleText.modelVersion ?? "v1";
 
+    const staleTextRes = await pool.query<{ id: string }>(
+      `SELECT r.id
+       FROM item_reports r
+       LEFT JOIN report_embedding_versions v
+         ON v.report_id = r.id
+        AND v.modality = 'TEXT'
+        AND v.is_active = TRUE
+        AND v.status = 'READY'
+       WHERE r.deleted_at IS NULL
+         AND r.status = 'OPEN'
+         AND (
+           v.id IS NULL
+           OR v.model <> $1
+           OR v.model_version <> $2
+         )
+       ORDER BY r.created_at DESC
+       LIMIT $3`,
+      [activeTextModel, activeTextVersion, batchSize],
+    );
+    for (const r of staleTextRes.rows) {
+      staleIds.add(r.id);
+    }
+  }
+
+  if (modality === "IMAGE" || modality === "BOTH") {
+    // 1x1 valid PNG probe to discover the active image model & version
+    const probePng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const sampleImage = await getAiClient().embedImage(probePng, "image/png");
+    const activeImageModel = sampleImage.model;
+    const activeImageVersion = sampleImage.modelVersion ?? "v1";
+
+    const staleImageRes = await pool.query<{ id: string }>(
+      `SELECT r.id
+       FROM item_reports r
+       INNER JOIN LATERAL (
+         SELECT 1 FROM report_images ri WHERE ri.report_id = r.id LIMIT 1
+       ) has_img ON TRUE
+       LEFT JOIN report_embedding_versions v
+         ON v.report_id = r.id
+        AND v.modality = 'IMAGE'
+        AND v.is_active = TRUE
+        AND v.status = 'READY'
+       WHERE r.deleted_at IS NULL
+         AND r.status = 'OPEN'
+         AND (
+           v.id IS NULL
+           OR v.model <> $1
+           OR v.model_version <> $2
+         )
+       ORDER BY r.created_at DESC
+       LIMIT $3`,
+      [activeImageModel, activeImageVersion, batchSize],
+    );
+    for (const r of staleImageRes.rows) {
+      staleIds.add(r.id);
+    }
+  }
+
+  const targetIds = Array.from(staleIds).slice(0, batchSize);
   let reembedded = 0;
   let failed = 0;
-  for (const row of staleRes.rows) {
+  for (const id of targetIds) {
     try {
-      await processReportMatching(row.id, { force: true });
+      await processReportMatching(id, {
+        force: true,
+        skipNotifications: true,
+        modality,
+      });
       reembedded += 1;
     } catch (err) {
       failed += 1;
-      logger.warn({ err, reportId: row.id }, "Resumable re-embedding failed for report");
+      logger.warn({ err, reportId: id, modality }, "Resumable re-embedding failed for report");
     }
   }
 
   return {
-    scanned: staleRes.rows.length,
+    scanned: targetIds.length,
     reembedded,
     failed,
   };
