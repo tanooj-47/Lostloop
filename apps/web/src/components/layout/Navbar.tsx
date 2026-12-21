@@ -8,7 +8,6 @@ export function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { isAuthenticated, user, logout } = useAuth();
   const navigate = useNavigate();
-
   const closeMenu = () => setMobileMenuOpen(false);
 
   const handleLogout = async () => {
@@ -22,7 +21,10 @@ export function Navbar() {
       <div className="ll-container ll-navbar-inner">
         <Link to="/" className="ll-brand" onClick={closeMenu}>
           <span className="ll-brand-mark" aria-hidden="true">
-            LL
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+            </svg>
           </span>
           <span className="ll-brand-text">
             <span className="ll-brand-name">{BRAND.name}</span>
@@ -53,9 +55,8 @@ export function Navbar() {
               `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
             }
           >
-            Overview
+            Home
           </NavLink>
-
           <NavLink
             to="/reports"
             end
@@ -64,7 +65,7 @@ export function Navbar() {
               `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
             }
           >
-            Reports
+            Browse Items
           </NavLink>
 
           {isAuthenticated && user ? (
@@ -76,64 +77,8 @@ export function Navbar() {
                   `ll-nav-link ll-nav-link--cta ${isActive ? "ll-nav-link--active" : ""}`.trim()
                 }
               >
-                Submit Report
+                Report an Item
               </NavLink>
-              <NavLink
-                to="/reports/mine"
-                onClick={closeMenu}
-                className={({ isActive }) =>
-                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
-                }
-              >
-                My Reports
-              </NavLink>
-              <NavLink
-                to="/claims/mine"
-                onClick={closeMenu}
-                className={({ isActive }) =>
-                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
-                }
-              >
-                My Claims
-              </NavLink>
-              <NavLink
-                to="/claims/received"
-                onClick={closeMenu}
-                className={({ isActive }) =>
-                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
-                }
-              >
-                Claims Received
-              </NavLink>
-              <NavLink
-                to="/matches"
-                onClick={closeMenu}
-                className={({ isActive }) =>
-                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
-                }
-              >
-                Matches
-              </NavLink>
-              <NavLink
-                to="/handovers"
-                onClick={closeMenu}
-                className={({ isActive }) =>
-                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
-                }
-              >
-                Handovers
-              </NavLink>
-              {(user.role === "ADMIN" || user.role === "MODERATOR") && (
-                <NavLink
-                  to="/admin"
-                  onClick={closeMenu}
-                  className={({ isActive }) =>
-                    `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
-                  }
-                >
-                  Admin
-                </NavLink>
-              )}
               <NotificationBell onNavigate={closeMenu} />
               <NavLink
                 to="/profile"
@@ -150,6 +95,15 @@ export function Navbar() {
             </>
           ) : (
             <>
+              <NavLink
+                to="/reports/new"
+                onClick={closeMenu}
+                className={({ isActive }) =>
+                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+                }
+              >
+                Report an Item
+              </NavLink>
               <NavLink
                 to="/login"
                 onClick={closeMenu}

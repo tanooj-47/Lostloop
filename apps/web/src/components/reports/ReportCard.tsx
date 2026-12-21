@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { REPORT_CATEGORIES, type PublicItemReport } from "@lostloop/shared";
 import { resolveApiAssetUrl } from "../../lib/api-client.js";
@@ -5,21 +6,31 @@ import { Badge } from "../ui/Badge.js";
 
 const CATEGORY_LABELS = new Map(REPORT_CATEGORIES.map((c) => [c.value, c.label]));
 
+function formatShortDate(raw: string): string {
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return raw;
+  return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
 export function ReportCard({ report }: { report: PublicItemReport }) {
   const firstImage = report.images[0];
   const categoryLabel = CATEGORY_LABELS.get(report.category) ?? report.category;
+  const [imgFailed, setImgFailed] = useState(false);
 
   return (
     <article className="ll-report-card">
       <Link to={`/reports/${report.id}`} className="ll-report-thumb-wrap" style={{ display: "block" }}>
-        {firstImage ? (
+        {firstImage && !imgFailed ? (
           <img
             src={resolveApiAssetUrl(firstImage.url)}
             alt={report.title}
             className="ll-report-thumb"
+            onError={() => setImgFailed(true)}
           />
         ) : (
-          <div className="ll-report-thumb">No photograph attached</div>
+          <div className="ll-report-thumb ll-report-thumb--compact">
+            <span>{categoryLabel} · No photo</span>
+          </div>
         )}
       </Link>
 
@@ -42,20 +53,20 @@ export function ReportCard({ report }: { report: PublicItemReport }) {
           </Badge>
         </div>
 
-        <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, lineHeight: 1.3 }}>
+        <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600, lineHeight: 1.35 }}>
           <Link to={`/reports/${report.id}`} style={{ color: "inherit" }}>
             {report.title}
           </Link>
         </h3>
 
         <p style={{ margin: 0, fontSize: 13.5, color: "var(--ll-text-secondary)" }}>
-          <strong>{categoryLabel}</strong> · {report.locationDescription}
+          {categoryLabel} · {report.locationDescription}
         </p>
 
         <div
           style={{
             marginTop: "auto",
-            paddingTop: 10,
+            paddingTop: 8,
             borderTop: "1px solid var(--ll-border-subtle)",
             display: "flex",
             justifyContent: "space-between",
@@ -65,8 +76,8 @@ export function ReportCard({ report }: { report: PublicItemReport }) {
             color: "var(--ll-text-muted)",
           }}
         >
-          <span>Incident: {report.incidentDate}</span>
-          <span>Posted: {new Date(report.createdAt).toLocaleDateString()}</span>
+          <span>Incident: {formatShortDate(report.incidentDate)}</span>
+          <span>Posted: {formatShortDate(report.createdAt)}</span>
         </div>
       </div>
     </article>

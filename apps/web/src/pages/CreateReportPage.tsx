@@ -1,5 +1,5 @@
 import { useState, type ChangeEvent, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   REPORT_CATEGORIES,
   type OwnerItemReport,
@@ -21,8 +21,11 @@ interface SelectedImage {
 export function CreateReportPage() {
   const { accessToken } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
-  const [reportType, setReportType] = useState<ReportType>("LOST");
+  const [reportType, setReportType] = useState<ReportType>(() =>
+    searchParams.get("type") === "FOUND" ? "FOUND" : "LOST",
+  );
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState<ReportCategory>("ELECTRONICS");

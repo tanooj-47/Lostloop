@@ -76,55 +76,50 @@ export function MatchesPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <Card className="ll-card--ai">
-        <CardHeader>
-          <div>
-            <span className="ll-badge ll-badge--ai" style={{ marginBottom: 8 }}>
-              Multimodal Vector Matching
-            </span>
-            <CardTitle>AI Match Suggestions</CardTitle>
-            <CardDescription>
-              Potential LOST and FOUND matches ranked by semantic, visual, attribute, and
-              spatiotemporal relevance scores. Suggestions are leads only and do not prove ownership.
-            </CardDescription>
-          </div>
-          <div className="ll-field" style={{ minWidth: 160 }}>
-            <label htmlFor="match-sort" className="ll-field-label">
-              Sort
-            </label>
-            <select
-              id="match-sort"
-              className="ll-select"
-              value={sort}
-              onChange={(e) => {
-                setSort(e.target.value as "relevance" | "newest");
-                setPage(1);
-              }}
-            >
-              <option value="relevance">Highest Match Score</option>
-              <option value="newest">Newest First</option>
-            </select>
-          </div>
-        </CardHeader>
-
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {(
-            ["ALL", "SUGGESTED", "VIEWED", "CLAIM_SUBMITTED", "DISMISSED", "RESOLVED"] as const
-          ).map((tab) => (
-            <Button
-              key={tab}
-              size="sm"
-              variant={statusFilter === tab ? "navy" : "secondary"}
-              onClick={() => {
-                setStatusFilter(tab);
-                setPage(1);
-              }}
-            >
-              {tab === "ALL" ? "All" : tab.replace("_", " ")}
-            </Button>
-          ))}
+      <div className="ll-page-header">
+        <div>
+          <h1 className="ll-page-title">AI Match Suggestions</h1>
+          <p className="ll-page-subtitle">
+            Potential LOST and FOUND matches ranked by relevance. Suggestions are leads only and do
+            not prove ownership.
+          </p>
         </div>
-      </Card>
+        <div className="ll-field" style={{ minWidth: 180 }}>
+          <label htmlFor="match-sort" className="ll-field-label">
+            Sort
+          </label>
+          <select
+            id="match-sort"
+            className="ll-select"
+            value={sort}
+            onChange={(e) => {
+              setSort(e.target.value as "relevance" | "newest");
+              setPage(1);
+            }}
+          >
+            <option value="relevance">Highest Match Score</option>
+            <option value="newest">Newest First</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="ll-tab-bar">
+        {(
+          ["ALL", "SUGGESTED", "VIEWED", "CLAIM_SUBMITTED", "DISMISSED", "RESOLVED"] as const
+        ).map((tab) => (
+          <Button
+            key={tab}
+            size="sm"
+            variant={statusFilter === tab ? "navy" : "secondary"}
+            onClick={() => {
+              setStatusFilter(tab);
+              setPage(1);
+            }}
+          >
+            {tab === "ALL" ? "All" : tab.replace("_", " ")}
+          </Button>
+        ))}
+      </div>
 
       {error ? (
         <div className="ll-alert ll-alert--error" role="alert">

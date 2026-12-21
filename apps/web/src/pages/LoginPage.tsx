@@ -11,6 +11,7 @@ export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const redirectTarget = (location.state as { from?: string } | null)?.from ?? "/profile";
+  const wasRedirected = Boolean((location.state as { from?: string } | null)?.from);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -51,30 +52,16 @@ export function LoginPage() {
   };
 
   return (
-    <div className="ll-auth-split">
-      <aside className="ll-auth-aside" aria-label="Welcome back to LostLoop">
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <span className="ll-auth-aside-badge">Verified Community Access</span>
-          <h2 style={{ margin: 0, fontSize: 28, lineHeight: 1.15 }}>
-            Pick up right where you left off.
-          </h2>
-          <p style={{ margin: 0, fontSize: 14.5, opacity: 0.88, lineHeight: 1.6 }}>
-            Track your active lost and found reports, inspect AI match leads, review private
-            ownership claims, and confirm physical handovers.
-          </p>
-        </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <span className="ll-badge ll-badge--lost">Lost &amp; Found Reports</span>
-          <span className="ll-badge ll-badge--ai">AI Vector Leads</span>
-          <span className="ll-badge ll-badge--found">Two-Party Handovers</span>
-        </div>
-      </aside>
-
-      <Card className="ll-card--expressive">
+    <div className="ll-auth-wrap">
+      <Card>
         <CardHeader>
           <div>
             <CardTitle>Sign in to LostLoop</CardTitle>
-            <CardDescription>Access your verified LostLoop account and profile.</CardDescription>
+            <CardDescription>
+              {wasRedirected
+                ? "Sign in to continue to your requested LostLoop page."
+                : "Access your reports, AI matches, claims, and handovers."}
+            </CardDescription>
           </div>
         </CardHeader>
 
@@ -112,7 +99,7 @@ export function LoginPage() {
             autoComplete="current-password"
             required
           />
-          <Button type="submit" variant="primary" size="lg" disabled={submitting}>
+          <Button type="submit" variant="primary" size="md" disabled={submitting}>
             {submitting ? "Signing In..." : "Sign In"}
           </Button>
         </form>

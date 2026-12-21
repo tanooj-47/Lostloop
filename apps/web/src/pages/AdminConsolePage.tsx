@@ -300,40 +300,34 @@ export function AdminConsolePage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <section className="ll-page-banner ll-page-banner--ai">
-        <CardHeader>
-          <div>
-            <span className="ll-badge ll-badge--ai" style={{ marginBottom: 8 }}>
-              Trust &amp; Safety Operations
-            </span>
-            <CardTitle>Admin Trust, Moderation &amp; Analytics</CardTitle>
-            <CardDescription>
-              Signed in as {user?.fullName} ({user?.role}). All administrative mutations are logged
-              to an append-only audit trail.
-            </CardDescription>
-          </div>
-          <Badge tone={isAdmin ? "ok" : "warn"}>{user?.role}</Badge>
-        </CardHeader>
-
-        <div
-          role="tablist"
-          aria-label="Admin sections"
-          className="ll-tab-bar"
-          style={{ marginTop: 4 }}
-        >
-          {TABS.map((t) => (
-            <Button
-              key={t.id}
-              type="button"
-              size="sm"
-              variant={activeTab === t.id ? "navy" : "secondary"}
-              onClick={() => navigate(t.id === "overview" ? "/admin" : `/admin/${t.id}`)}
-            >
-              {t.label}
-            </Button>
-          ))}
+      <div className="ll-page-header">
+        <div>
+          <h1 className="ll-page-title">Admin Trust, Moderation &amp; Analytics</h1>
+          <p className="ll-page-subtitle">
+            Signed in as {user?.fullName} ({user?.role}). All administrative mutations are logged to
+            an append-only audit trail.
+          </p>
         </div>
-      </section>
+        <Badge tone={isAdmin ? "ok" : "warn"}>{user?.role}</Badge>
+      </div>
+
+      <div
+        role="tablist"
+        aria-label="Admin sections"
+        className="ll-tab-bar"
+      >
+        {TABS.map((t) => (
+          <Button
+            key={t.id}
+            type="button"
+            size="sm"
+            variant={activeTab === t.id ? "navy" : "secondary"}
+            onClick={() => navigate(t.id === "overview" ? "/admin" : `/admin/${t.id}`)}
+          >
+            {t.label}
+          </Button>
+        ))}
+      </div>
 
       {error ? (
         <Card>

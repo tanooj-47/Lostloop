@@ -1,87 +1,71 @@
 :root {
-  /* Core Brand Palette */
-  --ll-cream: #f7f1e8;
-  --ll-cream-deep: #efe6d8;
-  --ll-surface: #fbf8f3;
-  --ll-surface-pure: #ffffff;
-  --ll-ink: #242326;
-  --ll-ink-secondary: #4d4a52;
-  --ll-ink-muted: #6a6670;
+  /* Core Surface System — Alabaster & Crisp White */
+  --ll-bg-canvas: #faf9f6;
+  --ll-bg-surface: #ffffff;
+  --ll-bg-subtle: #f2efe9;
+  --ll-bg-hover: #eae6de;
 
-  /* Expressive Accents */
-  --ll-coral: #ff6947;
-  --ll-coral-hover: #ff532c;
-  --ll-coral-soft: #ffe4dc;
-  --ll-coral-ink: #8f230b;
+  /* Ink & Text Hierarchy */
+  --ll-ink: #18181b;
+  --ll-text-primary: #18181b;
+  --ll-text-secondary: #52525b;
+  --ll-text-muted: #71717a;
+  --ll-text-inverse: #faf9f6;
 
-  --ll-violet: #5946e8;
-  --ll-violet-hover: #4734d4;
-  --ll-violet-soft: #ece9fe;
-  --ll-violet-ink: #3523b8;
+  /* Hairline Borders */
+  --ll-border-subtle: #e6e3dc;
+  --ll-border-strong: #d0cbc0;
 
-  --ll-yellow: #ffd65a;
-  --ll-yellow-hover: #f7c73b;
-  --ll-yellow-soft: #fff5d1;
-  --ll-yellow-ink: #6e4e00;
+  /* Brand Accents — Terracotta & Verdigris Teal */
+  --ll-accent-primary: #c84b31;
+  --ll-accent-primary-hover: #b03e26;
+  --ll-accent-primary-soft: #fdf2f0;
+  --ll-accent-primary-ink: #962d17;
 
-  --ll-mint: #9edfc6;
-  --ll-mint-soft: #e2f7ee;
-  --ll-mint-ink: #12523a;
+  --ll-accent-teal: #0f766e;
+  --ll-accent-teal-hover: #0c615a;
+  --ll-accent-teal-soft: #ecfdf5;
+  --ll-accent-teal-ink: #065f46;
 
-  /* Semantic Aliases (preserving legacy variable names cleanly) */
-  --ll-bg-canvas: var(--ll-cream);
-  --ll-bg-surface: var(--ll-surface);
-  --ll-bg-subtle: var(--ll-cream-deep);
-  --ll-text-primary: var(--ll-ink);
-  --ll-text-secondary: var(--ll-ink-secondary);
-  --ll-text-muted: var(--ll-ink-muted);
-  --ll-text-inverse: var(--ll-cream);
-  --ll-text-inverse-muted: #cfc8be;
+  --ll-accent-indigo: #4338ca;
+  --ll-accent-indigo-soft: #eef2ff;
+  --ll-accent-indigo-ink: #3730a3;
 
-  /* Borders */
-  --ll-border-subtle: rgba(36, 35, 38, 0.14);
-  --ll-border-strong: rgba(36, 35, 38, 0.34);
-  --ll-border-ink: var(--ll-ink);
+  /* Semantic Statuses (WCAG 2.2 AA contrast verified) */
+  --ll-status-ok-bg: #ecfdf5;
+  --ll-status-ok-text: #065f46;
+  --ll-status-ok-border: #a7f3d0;
 
-  /* Accent Aliases */
-  --ll-accent-primary: var(--ll-coral);
-  --ll-accent-primary-hover: var(--ll-coral-hover);
-  --ll-accent-sky: var(--ll-violet);
-  --ll-accent-soft: var(--ll-coral-soft);
+  --ll-status-warn-bg: #fffbeb;
+  --ll-status-warn-text: #92400e;
+  --ll-status-warn-border: #fde68a;
 
-  /* Status Semantics (WCAG 2.2 AA contrast verified) */
-  --ll-status-ok-bg: var(--ll-mint-soft);
-  --ll-status-ok-text: var(--ll-mint-ink);
-  --ll-status-ok-border: #6bc7a4;
-
-  --ll-status-warn-bg: var(--ll-yellow-soft);
-  --ll-status-warn-text: var(--ll-yellow-ink);
-  --ll-status-warn-border: #e5b734;
-
-  --ll-status-err-bg: #fdecec;
-  --ll-status-err-text: #9e1c1e;
-  --ll-status-err-border: #f2a7a8;
+  --ll-status-err-bg: #fef2f2;
+  --ll-status-err-text: #991b1b;
+  --ll-status-err-border: #fecaca;
 
   /* Typography */
-  --ll-font-display: "Plus Jakarta Sans", "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --ll-font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ll-font-display: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --ll-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --ll-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Radii */
-  --ll-radius-sm: 10px;
-  --ll-radius-md: 14px;
-  --ll-radius-lg: 20px;
-  --ll-radius-xl: 26px;
+  --ll-radius-sm: 6px;
+  --ll-radius-md: 10px;
+  --ll-radius-lg: 14px;
   --ll-radius-pill: 999px;
 
-  /* Elevation & Selective Neo-Brutalist Shadows */
-  --ll-shadow-sm: 0 2px 8px rgba(36, 35, 38, 0.05);
-  --ll-shadow-md: 0 12px 30px rgba(36, 35, 38, 0.08);
-  --ll-shadow-hard-sm: 2px 2px 0 var(--ll-ink);
-  --ll-shadow-hard: 4px 4px 0 var(--ll-ink);
+  /* Subtle Elevation */
+  --ll-shadow-xs: 0 1px 2px rgba(24, 24, 27, 0.04);
+  --ll-shadow-sm: 0 1px 3px rgba(24, 24, 27, 0.06), 0 1px 2px rgba(24, 24, 27, 0.04);
+  --ll-shadow-md: 0 8px 24px rgba(24, 24, 27, 0.08);
+
+  /* Layout */
+  --ll-sidebar-width: 248px;
+  --ll-topbar-height: 62px;
 
   /* Motion */
-  --ll-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ll-ease: cubic-bezier(0.16, 1, 0.3, 1);
   --ll-dur-fast: 140ms;
-  --ll-dur-med: 220ms;
+  --ll-dur-med: 200ms;
 }

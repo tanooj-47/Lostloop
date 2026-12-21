@@ -111,7 +111,9 @@ export function MatchDetailPage() {
             <div style={{ display: "flex", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
               <Badge tone="ok">{scorePct}% Match Relevance Score</Badge>
               <Badge tone={matchStatusTone(match.status)}>{match.status.replace("_", " ")}</Badge>
-              <Badge tone="neutral">{match.algorithmVersion}</Badge>
+              <Badge tone="neutral">
+                {scorePct >= 75 ? "Strong Lead" : scorePct >= 50 ? "Good Lead" : "Possible Lead"}
+              </Badge>
             </div>
             <CardTitle>Side-by-Side Match Comparison</CardTitle>
             <CardDescription>

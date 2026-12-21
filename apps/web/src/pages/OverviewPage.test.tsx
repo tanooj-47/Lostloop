@@ -28,34 +28,39 @@ describe("LostLoop App Shell", () => {
             }),
           });
         }
+        if (url.includes("/reports")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: {
+                items: [
+                  {
+                    id: "11111111-1111-4111-8111-111111111111",
+                    reportType: "FOUND",
+                    title: "Silver Keychain Near Library",
+                    description: "Found near the north library entrance.",
+                    category: "KEYS",
+                    itemBrand: null,
+                    itemColor: "Silver",
+                    locationDescription: "North Library",
+                    incidentDate: "2026-12-20",
+                    status: "OPEN",
+                    images: [],
+                    createdAt: "2026-12-20T10:00:00.000Z",
+                    updatedAt: "2026-12-20T10:00:00.000Z",
+                  },
+                ],
+                pagination: { page: 1, limit: 6, total: 1, totalPages: 1 },
+              },
+            }),
+          });
+        }
         return Promise.resolve({
           ok: true,
           status: 200,
-          json: async () => ({
-            success: true,
-            data: {
-              status: "ok",
-              service: "lostloop-api",
-              version: "0.1.0",
-              environment: "test",
-              timestamp: new Date().toISOString(),
-              uptimeSeconds: 1,
-              checks: {
-                database: {
-                  status: "up",
-                  latencyMs: 1.2,
-                  extensions: {
-                    vector: true,
-                    postgis: true,
-                  },
-                },
-                redis: {
-                  status: "up",
-                  latencyMs: 0.8,
-                },
-              },
-            },
-          }),
+          json: async () => ({ success: true, data: {} }),
         });
       }),
     );
@@ -65,7 +70,7 @@ describe("LostLoop App Shell", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders brand identity, tagline, and health status card", async () => {
+  it("renders consumer discovery home with brand identity and recent items without internal diagnostics", async () => {
     window.history.pushState({}, "", "/");
     render(<App />);
 
@@ -73,7 +78,9 @@ describe("LostLoop App Shell", () => {
     expect(screen.getAllByText("Find what was lost. Return what was found.").length).toBeGreaterThan(
       0,
     );
-    expect(await screen.findByText("Healthy")).toBeInTheDocument();
-    expect(screen.getAllByText("Enabled")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Search Items" })).toBeInTheDocument();
+    expect(await screen.findByText("Silver Keychain Near Library")).toBeInTheDocument();
+    expect(screen.queryByText(/pgvector/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Backend & Infrastructure Connectivity/i)).not.toBeInTheDocument();
   });
 });

@@ -100,46 +100,41 @@ export function HandoversPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <section className="ll-page-banner ll-page-banner--mint">
-        <CardHeader>
-          <div>
-            <span className="ll-badge ll-badge--found" style={{ marginBottom: 8 }}>
-              Two-Party Return Verification
-            </span>
-            <CardTitle>Item Handover Center</CardTitle>
-            <CardDescription>
-              Track two-party physical return confirmations for approved claims. An item is marked
-              returned only after both finder and claimant confirm.
-            </CardDescription>
-          </div>
-          <Button variant="secondary" size="sm" onClick={() => void loadHandovers()} disabled={loading}>
-            Refresh
-          </Button>
-        </CardHeader>
-
-        <div className="ll-tab-bar">
-          {(
-            [
-              ["ALL", "All"],
-              ["AWAITING_ME", "Awaiting My Confirmation"],
-              ["AWAITING_OTHER", "Awaiting Other Party"],
-              ["DISPUTED", "Disputed"],
-              ["RESOLVED", "Completed"],
-              ["CANCELLED", "Cancelled"],
-            ] as const
-          ).map(([value, label]) => (
-            <Button
-              key={value}
-              type="button"
-              size="sm"
-              variant={tab === value ? "primary" : "secondary"}
-              onClick={() => setTab(value)}
-            >
-              {label}
-            </Button>
-          ))}
+      <div className="ll-page-header">
+        <div>
+          <h1 className="ll-page-title">Item Handover Center</h1>
+          <p className="ll-page-subtitle">
+            Track two-party physical return confirmations for approved claims. An item is marked
+            returned only after both finder and claimant confirm.
+          </p>
         </div>
-      </section>
+        <Button variant="secondary" size="sm" onClick={() => void loadHandovers()} disabled={loading}>
+          Refresh
+        </Button>
+      </div>
+
+      <div className="ll-tab-bar">
+        {(
+          [
+            ["ALL", "All"],
+            ["AWAITING_ME", "Awaiting My Confirmation"],
+            ["AWAITING_OTHER", "Awaiting Other Party"],
+            ["DISPUTED", "Disputed"],
+            ["RESOLVED", "Completed"],
+            ["CANCELLED", "Cancelled"],
+          ] as const
+        ).map(([value, label]) => (
+          <Button
+            key={value}
+            type="button"
+            size="sm"
+            variant={tab === value ? "primary" : "secondary"}
+            onClick={() => setTab(value)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
 
       {error ? (
         <div className="ll-alert ll-alert--error" role="alert">

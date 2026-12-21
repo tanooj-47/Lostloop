@@ -9,7 +9,7 @@ import {
 } from "@lostloop/shared";
 import { ReportCard } from "../components/reports/ReportCard.js";
 import { Button } from "../components/ui/Button.js";
-import { Card, CardDescription, CardHeader, CardTitle } from "../components/ui/Card.js";
+import { Card } from "../components/ui/Card.js";
 import { EmptyState } from "../components/ui/EmptyState.js";
 import { Input } from "../components/ui/Input.js";
 import { SkeletonCardGrid } from "../components/ui/Skeleton.js";
@@ -36,6 +36,7 @@ export function ReportsExplorerPage() {
     () => (searchParams.get("sort") === "oldest" ? "oldest" : "newest"),
   );
   const [page, setPage] = useState(() => Math.max(Number(searchParams.get("page") ?? 1), 1));
+  const [showDates, setShowDates] = useState(() => Boolean(dateFrom || dateTo));
 
   const [data, setData] = useState<PaginatedReports | null>(null);
   const [loading, setLoading] = useState(true);
@@ -83,54 +84,23 @@ export function ReportsExplorerPage() {
 
   return (
     <>
-      <Card className="ll-card--expressive" style={{ marginBottom: 24 }}>
-        <CardHeader>
-          <div>
-            <span className="ll-badge ll-badge--ai" style={{ marginBottom: 8 }}>
-              Community Discovery
-            </span>
-            <CardTitle>Reports Explorer</CardTitle>
-            <CardDescription>
-              Browse publicly visible lost and found item reports across the community.
-            </CardDescription>
-          </div>
-          {isAuthenticated ? (
-            <Link to="/reports/new" className="ll-btn ll-btn--primary ll-btn--sm">
-              + Submit Report
-            </Link>
-          ) : (
-            <Link to="/login" className="ll-btn ll-btn--secondary ll-btn--sm">
-              Sign in to Report
-            </Link>
-          )}
-        </CardHeader>
-
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }} role="group" aria-label="Quick report type filter">
-          {(
-            [
-              { value: "", label: "All Items" },
-              { value: "LOST", label: "Lost Items" },
-              { value: "FOUND", label: "Found Items" },
-            ] as const
-          ).map((item) => (
-            <Button
-              key={item.label}
-              size="sm"
-              variant={reportType === item.value ? "navy" : "secondary"}
-              onClick={() => {
-                setReportType(item.value);
-                setPage(1);
-              }}
-            >
-              {item.label}
-            </Button>
-          ))}
+      <div className="ll-page-header">
+        <div>
+          <h1 className="ll-page-title">Reports Explorer</h1>
+          <p className="ll-page-subtitle">
+            Search publicly visible lost and found item reports across the community.
+          </p>
         </div>
+        <Link to="/reports/new" className="ll-btn ll-btn--primary ll-btn--sm">
+          {isAuthenticated ? "+ Submit Report" : "Report an Item"}
+        </Link>
+      </div>
 
+      <Card style={{ marginBottom: 20 }}>
         <div className="ll-filter-bar">
           <Input
             label="Search"
-            placeholder="Search title or description..."
+            placeholder="Search title, description, or location..."
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -217,40 +187,47 @@ export function ReportsExplorerPage() {
           </div>
         </div>
 
-        <div
-          style={{
-            display: "flex",
-            gap: 12,
-            flexWrap: "wrap",
-            alignItems: "flex-end",
-          }}
-        >
-          <div style={{ minWidth: 160 }}>
-            <Input
-              label="Incident From"
-              type="date"
-              value={dateFrom}
-              onChange={(e) => {
-                setDateFrom(e.target.value);
-                setPage(1);
-              }}
-            />
-          </div>
-          <div style={{ minWidth: 160 }}>
-            <Input
-              label="Incident To"
-              type="date"
-              value={dateTo}
-              onChange={(e) => {
-                setDateTo(e.target.value);
-                setPage(1);
-              }}
-            />
-          </div>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-expanded={showDates}
+            onClick={() => setShowDates((prev) => !prev)}
+          >
+            {showDates ? "Hide Date Range" : "Filter by Incident Date"}
+          </Button>
           <Button variant="secondary" size="sm" onClick={clearFilters}>
             Clear Filters
           </Button>
         </div>
+
+        {showDates ? (
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+            <div style={{ minWidth: 165 }}>
+              <Input
+                label="Incident From"
+                type="date"
+                value={dateFrom}
+                onChange={(e) => {
+                  setDateFrom(e.target.value);
+                  setPage(1);
+                }}
+              />
+            </div>
+            <div style={{ minWidth: 165 }}>
+              <Input
+                label="Incident To"
+                type="date"
+                value={dateTo}
+                onChange={(e) => {
+                  setDateTo(e.target.value);
+                  setPage(1);
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
       </Card>
 
       {error ? (
@@ -274,11 +251,9 @@ export function ReportsExplorerPage() {
               <Button variant="secondary" size="sm" onClick={clearFilters}>
                 Reset Filters
               </Button>
-              {isAuthenticated ? (
-                <Link to="/reports/new" className="ll-btn ll-btn--primary ll-btn--sm">
-                  Submit a Report
-                </Link>
-              ) : null}
+              <Link to="/reports/new" className="ll-btn ll-btn--primary ll-btn--sm">
+                Submit a Report
+              </Link>
             </div>
           }
         />
@@ -291,7 +266,7 @@ export function ReportsExplorerPage() {
           </div>
 
           <div className="ll-pagination">
-            <span style={{ fontSize: 13.5, color: "var(--ll-text-secondary)", fontWeight: 600 }}>
+            <span style={{ fontSize: 13.5, color: "var(--ll-text-secondary)" }}>
               Showing page {data.pagination.page} of {data.pagination.totalPages} (
               {data.pagination.total} total)
             </span>

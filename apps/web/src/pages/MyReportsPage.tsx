@@ -73,35 +73,30 @@ export function MyReportsPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <section className="ll-page-banner">
-        <CardHeader>
-          <div>
-            <span className="ll-badge ll-badge--warn" style={{ marginBottom: 8 }}>
-              Owner Workspace
-            </span>
-            <CardTitle>My Reports</CardTitle>
-            <CardDescription>
-              Manage your submitted lost and found reports, status, and photographs.
-            </CardDescription>
-          </div>
-          <Link to="/reports/new" className="ll-btn ll-btn--primary ll-btn--sm">
-            + New Report
-          </Link>
-        </CardHeader>
-
-        <div className="ll-tab-bar">
-          {(["ALL", "OPEN", "CLOSED"] as const).map((tab) => (
-            <Button
-              key={tab}
-              size="sm"
-              variant={filter === tab ? "navy" : "secondary"}
-              onClick={() => setFilter(tab)}
-            >
-              {tab === "ALL" ? "All Reports" : tab === "OPEN" ? "Open" : "Closed"}
-            </Button>
-          ))}
+      <div className="ll-page-header">
+        <div>
+          <h1 className="ll-page-title">My Reports</h1>
+          <p className="ll-page-subtitle">
+            Manage your submitted lost and found reports, status, and photographs.
+          </p>
         </div>
-      </section>
+        <Link to="/reports/new" className="ll-btn ll-btn--primary ll-btn--sm">
+          + New Report
+        </Link>
+      </div>
+
+      <div className="ll-tab-bar">
+        {(["ALL", "OPEN", "CLOSED"] as const).map((tab) => (
+          <Button
+            key={tab}
+            size="sm"
+            variant={filter === tab ? "navy" : "secondary"}
+            onClick={() => setFilter(tab)}
+          >
+            {tab === "ALL" ? "All Reports" : tab === "OPEN" ? "Open" : "Closed"}
+          </Button>
+        ))}
+      </div>
 
       {error ? (
         <div className="ll-alert ll-alert--error" role="alert">

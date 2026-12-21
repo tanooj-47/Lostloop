@@ -59,35 +59,30 @@ export function MyClaimsPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <section className="ll-page-banner">
-        <CardHeader>
-          <div>
-            <span className="ll-badge ll-badge--lost" style={{ marginBottom: 8 }}>
-              Claimant Tracker
-            </span>
-            <CardTitle>My Claims</CardTitle>
-            <CardDescription>
-              Track the status of ownership claims you have submitted.
-            </CardDescription>
-          </div>
-          <Link to="/reports" className="ll-btn ll-btn--secondary ll-btn--sm">
-            Browse Found Items
-          </Link>
-        </CardHeader>
-
-        <div className="ll-tab-bar">
-          {(["ALL", "PENDING", "APPROVED", "REJECTED", "WITHDRAWN"] as const).map((tab) => (
-            <Button
-              key={tab}
-              size="sm"
-              variant={filter === tab ? "navy" : "secondary"}
-              onClick={() => setFilter(tab)}
-            >
-              {tab === "ALL" ? "All" : tab.charAt(0) + tab.slice(1).toLowerCase()}
-            </Button>
-          ))}
+      <div className="ll-page-header">
+        <div>
+          <h1 className="ll-page-title">My Claims</h1>
+          <p className="ll-page-subtitle">
+            Track the status of ownership claims you have submitted.
+          </p>
         </div>
-      </section>
+        <Link to="/reports" className="ll-btn ll-btn--secondary ll-btn--sm">
+          Browse Found Items
+        </Link>
+      </div>
+
+      <div className="ll-tab-bar">
+        {(["ALL", "PENDING", "APPROVED", "REJECTED", "WITHDRAWN"] as const).map((tab) => (
+          <Button
+            key={tab}
+            size="sm"
+            variant={filter === tab ? "navy" : "secondary"}
+            onClick={() => setFilter(tab)}
+          >
+            {tab === "ALL" ? "All" : tab.charAt(0) + tab.slice(1).toLowerCase()}
+          </Button>
+        ))}
+      </div>
 
       {error ? (
         <div className="ll-alert ll-alert--error" role="alert">

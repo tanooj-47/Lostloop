@@ -36,35 +36,30 @@ export function ClaimsReceivedPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <section className="ll-page-banner ll-page-banner--mint">
-        <CardHeader>
-          <div>
-            <span className="ll-badge ll-badge--found" style={{ marginBottom: 8 }}>
-              Finder Review Inbox
-            </span>
-            <CardTitle>Claims Received</CardTitle>
-            <CardDescription>
-              Review ownership claims submitted against your FOUND item reports.
-            </CardDescription>
-          </div>
-          <Link to="/reports/mine" className="ll-btn ll-btn--secondary ll-btn--sm">
-            My Reports
-          </Link>
-        </CardHeader>
-
-        <div className="ll-tab-bar">
-          {(["ALL", "PENDING", "APPROVED", "REJECTED", "WITHDRAWN"] as const).map((tab) => (
-            <Button
-              key={tab}
-              size="sm"
-              variant={filter === tab ? "navy" : "secondary"}
-              onClick={() => setFilter(tab)}
-            >
-              {tab === "ALL" ? "All" : tab.charAt(0) + tab.slice(1).toLowerCase()}
-            </Button>
-          ))}
+      <div className="ll-page-header">
+        <div>
+          <h1 className="ll-page-title">Claims Received</h1>
+          <p className="ll-page-subtitle">
+            Review ownership claims submitted against your FOUND item reports.
+          </p>
         </div>
-      </section>
+        <Link to="/reports/mine" className="ll-btn ll-btn--secondary ll-btn--sm">
+          My Reports
+        </Link>
+      </div>
+
+      <div className="ll-tab-bar">
+        {(["ALL", "PENDING", "APPROVED", "REJECTED", "WITHDRAWN"] as const).map((tab) => (
+          <Button
+            key={tab}
+            size="sm"
+            variant={filter === tab ? "navy" : "secondary"}
+            onClick={() => setFilter(tab)}
+          >
+            {tab === "ALL" ? "All" : tab.charAt(0) + tab.slice(1).toLowerCase()}
+          </Button>
+        ))}
+      </div>
 
       {error ? (
         <div className="ll-alert ll-alert--error" role="alert">

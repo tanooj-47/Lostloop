@@ -102,8 +102,8 @@ test.describe("LostLoop Full Browser QA E2E", () => {
     await expect(
       page.getByRole("heading", { name: "Find what was lost. Return what was found." }),
     ).toBeVisible();
-    await expect(page.getByText("Healthy")).toBeVisible();
-    await expect(page.getByText("Enabled")).toHaveCount(2);
+    await expect(page.getByRole("button", { name: "Search Items" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Recently Reported Items" })).toBeVisible();
 
     // 404 page
     await page.goto("/non-existent-route-qa");
@@ -140,7 +140,9 @@ test.describe("LostLoop Full Browser QA E2E", () => {
     // Mobile menu toggle on 390x844
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Menu" }).click();
-    await expect(page.getByRole("link", { name: "Sign In", exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Sign In", exact: true }),
+    ).toBeVisible();
 
     expect(consoleErrors).toEqual([]);
   });
