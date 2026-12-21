@@ -105,7 +105,7 @@ export function MatchDetailPage() {
         </div>
       ) : null}
 
-      <Card>
+      <Card className="ll-card--ai">
         <CardHeader>
           <div>
             <div style={{ display: "flex", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
@@ -118,6 +118,16 @@ export function MatchDetailPage() {
               This score reflects similarity across available text, visual, attribute, and
               spatiotemporal signals — it is not a guarantee of ownership.
             </CardDescription>
+            <div
+              className="ll-score-bar-track"
+              aria-label={`Match score ${scorePct} percent`}
+              style={{ marginTop: 10, maxWidth: 320 }}
+            >
+              <div
+                className="ll-score-bar-fill"
+                style={{ width: `${Math.min(100, Math.max(0, scorePct))}%` }}
+              />
+            </div>
           </div>
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -146,7 +156,7 @@ export function MatchDetailPage() {
         </CardHeader>
 
         <div className="ll-grid">
-          <Card className="ll-col-7" style={{ gridColumn: "span 6" }}>
+          <Card className="ll-col-6">
             <CardHeader>
               <div>
                 <span className="ll-badge ll-badge--lost">LOST REPORT</span>
@@ -184,7 +194,7 @@ export function MatchDetailPage() {
             </ul>
           </Card>
 
-          <Card className="ll-col-5" style={{ gridColumn: "span 6" }}>
+          <Card className="ll-col-6">
             <CardHeader>
               <div>
                 <span className="ll-badge ll-badge--found">FOUND REPORT</span>

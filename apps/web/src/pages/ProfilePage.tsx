@@ -133,7 +133,7 @@ export function ProfilePage() {
 
   return (
     <div className="ll-grid">
-      <Card className="ll-col-7">
+      <Card className="ll-col-7 ll-card--expressive">
         <CardHeader>
           <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
             {user.avatarUrl ? (

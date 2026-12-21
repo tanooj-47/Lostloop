@@ -246,6 +246,57 @@ export function HandoverDetailPage() {
           />
         ) : null}
 
+        <div className="ll-step-tracker" aria-label="Handover progress" style={{ marginBottom: 16 }}>
+          <div className="ll-step-node ll-step-node--done">
+            <strong>1. Claim Approved</strong>
+            <span>Handover initiated</span>
+          </div>
+          <div
+            className={`ll-step-node ${
+              handover.finderConfirmedAt
+                ? "ll-step-node--done"
+                : handover.status === "PENDING_HANDOVER" || handover.status === "CONFIRMED"
+                  ? "ll-step-node--active"
+                  : ""
+            }`.trim()}
+          >
+            <strong>2. Finder Confirmed</strong>
+            <span>{handover.finderConfirmedAt ? "Recorded" : "Pending"}</span>
+          </div>
+          <div
+            className={`ll-step-node ${
+              handover.claimantConfirmedAt
+                ? "ll-step-node--done"
+                : handover.status === "PENDING_HANDOVER" || handover.status === "CONFIRMED"
+                  ? "ll-step-node--active"
+                  : ""
+            }`.trim()}
+          >
+            <strong>3. Claimant Confirmed</strong>
+            <span>{handover.claimantConfirmedAt ? "Recorded" : "Pending"}</span>
+          </div>
+          <div
+            className={`ll-step-node ${
+              handover.status === "RESOLVED"
+                ? "ll-step-node--done"
+                : handover.status === "DISPUTED"
+                  ? "ll-step-node--active"
+                  : ""
+            }`.trim()}
+          >
+            <strong>4. Outcome</strong>
+            <span>
+              {handover.status === "RESOLVED"
+                ? "Returned & Closed"
+                : handover.status === "DISPUTED"
+                  ? "Disputed"
+                  : handover.status === "CANCELLED"
+                    ? "Cancelled"
+                    : "In Progress"}
+            </span>
+          </div>
+        </div>
+
         <ul className="ll-kv-list">
           <li className="ll-kv-row">
             <span>Finder</span>

@@ -228,7 +228,7 @@ export function ReportDetailPage() {
 
   if (loading) {
     return (
-      <Card>
+      <Card className="ll-card--expressive">
         <p className="ll-card-description" role="status">
           Loading report details...
         </p>
@@ -238,7 +238,7 @@ export function ReportDetailPage() {
 
   if (error && !report) {
     return (
-      <Card>
+      <Card className="ll-card--expressive">
         <div className="ll-alert ll-alert--error" role="alert">
           {error}
         </div>
@@ -270,7 +270,7 @@ export function ReportDetailPage() {
         </div>
       ) : null}
 
-      <Card>
+      <Card className="ll-card--expressive">
         <CardHeader>
           <div>
             <div style={{ display: "flex", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
@@ -456,7 +456,7 @@ export function ReportDetailPage() {
         )}
       </Card>
 
-      <Card>
+      <Card className="ll-card--expressive">
         <CardHeader>
           <div>
             <CardTitle>Item Photographs ({report.images.length})</CardTitle>
@@ -506,7 +506,7 @@ export function ReportDetailPage() {
       </Card>
 
       {accessToken && !ownerView && report.status !== "CLOSED" ? (
-        <Card>
+        <Card className="ll-card--expressive">
           <CardHeader>
             <div>
               <CardTitle>Report a Concern</CardTitle>
@@ -605,7 +605,7 @@ export function ReportDetailPage() {
       ) : null}
 
       {ownerView && report.status === "OPEN" ? (
-        <Card>
+        <Card className="ll-card--expressive">
           <CardHeader>
             <div>
               <CardTitle>Potential AI Matches ({matches.length})</CardTitle>

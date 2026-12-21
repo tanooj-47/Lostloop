@@ -39,9 +39,12 @@ export function ForgotPasswordPage() {
 
   return (
     <div className="ll-auth-wrap">
-      <Card>
+      <Card className="ll-card--expressive">
         <CardHeader>
           <div>
+            <span className="ll-badge ll-badge--warn" style={{ marginBottom: 8 }}>
+              Account Recovery
+            </span>
             <CardTitle>Forgot your password?</CardTitle>
             <CardDescription>
               Enter your email address and we will send a single-use password reset link if your

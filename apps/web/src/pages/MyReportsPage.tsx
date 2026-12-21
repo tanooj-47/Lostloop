@@ -4,6 +4,8 @@ import type { OwnerItemReport, ReportStatus } from "@lostloop/shared";
 import { Badge } from "../components/ui/Badge.js";
 import { Button } from "../components/ui/Button.js";
 import { Card, CardDescription, CardHeader, CardTitle } from "../components/ui/Card.js";
+import { EmptyState } from "../components/ui/EmptyState.js";
+import { SkeletonCardGrid } from "../components/ui/Skeleton.js";
 import { useAuth } from "../context/AuthContext.js";
 import { ApiClientError, apiRequest } from "../lib/api-client.js";
 
@@ -71,9 +73,12 @@ export function MyReportsPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <Card>
+      <section className="ll-page-banner">
         <CardHeader>
           <div>
+            <span className="ll-badge ll-badge--warn" style={{ marginBottom: 8 }}>
+              Owner Workspace
+            </span>
             <CardTitle>My Reports</CardTitle>
             <CardDescription>
               Manage your submitted lost and found reports, status, and photographs.
@@ -84,7 +89,7 @@ export function MyReportsPage() {
           </Link>
         </CardHeader>
 
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div className="ll-tab-bar">
           {(["ALL", "OPEN", "CLOSED"] as const).map((tab) => (
             <Button
               key={tab}
@@ -96,7 +101,7 @@ export function MyReportsPage() {
             </Button>
           ))}
         </div>
-      </Card>
+      </section>
 
       {error ? (
         <div className="ll-alert ll-alert--error" role="alert">
@@ -105,25 +110,23 @@ export function MyReportsPage() {
       ) : null}
 
       {loading ? (
-        <Card>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <p className="ll-card-description" role="status">
             Loading your reports...
           </p>
-        </Card>
+          <SkeletonCardGrid count={3} />
+        </div>
       ) : reports.length === 0 ? (
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle>No reports yet</CardTitle>
-              <CardDescription>
-                You do not have any {filter === "ALL" ? "" : filter.toLowerCase() + " "}reports.
-              </CardDescription>
-            </div>
+        <EmptyState
+          icon="0"
+          title="No reports yet"
+          description={`You do not have any ${filter === "ALL" ? "" : filter.toLowerCase() + " "}reports.`}
+          action={
             <Link to="/reports/new" className="ll-btn ll-btn--primary ll-btn--sm">
               Submit a Report
             </Link>
-          </CardHeader>
-        </Card>
+          }
+        />
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {reports.map((report) => (

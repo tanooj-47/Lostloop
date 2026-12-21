@@ -167,10 +167,13 @@ export function SubmitClaimPage() {
   }
 
   return (
-    <div style={{ maxWidth: 740, margin: "0 auto" }}>
-      <Card>
+    <div style={{ maxWidth: 780, margin: "0 auto" }}>
+      <Card className="ll-card--expressive">
         <CardHeader>
           <div>
+            <span className="ll-badge ll-badge--found" style={{ marginBottom: 8 }}>
+              Ownership Verification
+            </span>
             <CardTitle>Claim Ownership: {report.title}</CardTitle>
             <CardDescription>
               Found near {report.locationDescription} on {report.incidentDate}.
@@ -191,64 +194,70 @@ export function SubmitClaimPage() {
         ) : null}
 
         <form className="ll-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
-          <div className="ll-field">
-            <label htmlFor="claim-description" className="ll-field-label">
-              Ownership Explanation
-            </label>
-            <textarea
-              id="claim-description"
-              className="ll-textarea"
-              placeholder="Explain where and when you lost this item and why you believe this is yours..."
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              required
-            />
+          <div className="ll-form-section">
+            <h2 className="ll-form-section-title">1. Ownership Story &amp; Private Proof</h2>
+            <div className="ll-field">
+              <label htmlFor="claim-description" className="ll-field-label">
+                Ownership Explanation
+              </label>
+              <textarea
+                id="claim-description"
+                className="ll-textarea"
+                placeholder="Explain where and when you lost this item and why you believe this is yours..."
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="ll-field">
+              <label htmlFor="claim-identifiers" className="ll-field-label">
+                Private Identifying Details
+              </label>
+              <textarea
+                id="claim-identifiers"
+                className="ll-textarea"
+                placeholder="Unique scratches, stickers, lockscreen wallpaper, contents inside, or purchase proof..."
+                value={identifyingDetails}
+                onChange={(e) => setIdentifyingDetails(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="ll-field">
+              <label htmlFor="linked-lost" className="ll-field-label">
+                Link Existing LOST Report (optional)
+              </label>
+              <select
+                id="linked-lost"
+                className="ll-select"
+                value={linkedLostReportId}
+                onChange={(e) => setLinkedLostReportId(e.target.value)}
+              >
+                <option value="">None — I have not filed a LOST report</option>
+                {lostReports.map((lost) => (
+                  <option key={lost.id} value={lost.id}>
+                    {lost.title} ({lost.incidentDate})
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          <div className="ll-field">
-            <label htmlFor="claim-identifiers" className="ll-field-label">
-              Private Identifying Details
-            </label>
-            <textarea
-              id="claim-identifiers"
-              className="ll-textarea"
-              placeholder="Unique scratches, stickers, lockscreen wallpaper, contents inside, or purchase proof..."
-              value={identifyingDetails}
-              onChange={(e) => setIdentifyingDetails(e.target.value)}
-              required
-            />
-          </div>
-
-          <div className="ll-field">
-            <label htmlFor="linked-lost" className="ll-field-label">
-              Link Existing LOST Report (optional)
-            </label>
-            <select
-              id="linked-lost"
-              className="ll-select"
-              value={linkedLostReportId}
-              onChange={(e) => setLinkedLostReportId(e.target.value)}
-            >
-              <option value="">None — I have not filed a LOST report</option>
-              {lostReports.map((lost) => (
-                <option key={lost.id} value={lost.id}>
-                  {lost.title} ({lost.incidentDate})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="ll-field">
-            <label htmlFor="claim-evidence-files" className="ll-field-label">
-              Private Evidence Photographs (optional, up to 3 · JPEG, PNG, WebP)
-            </label>
-            <input
-              id="claim-evidence-files"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              multiple
-              onChange={handleFileChange}
-            />
+          <div className="ll-form-section">
+            <h2 className="ll-form-section-title">2. Supporting Evidence (Optional)</h2>
+            <div className="ll-upload-zone">
+              <label htmlFor="claim-evidence-files" className="ll-field-label">
+                Private Evidence Photographs (optional, up to 3 · JPEG, PNG, WebP)
+              </label>
+              <input
+                id="claim-evidence-files"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                onChange={handleFileChange}
+              />
+            </div>
           </div>
 
           {attachments.length > 0 ? (

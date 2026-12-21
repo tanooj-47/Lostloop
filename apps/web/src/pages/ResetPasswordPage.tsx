@@ -59,9 +59,12 @@ export function ResetPasswordPage() {
 
   return (
     <div className="ll-auth-wrap">
-      <Card>
+      <Card className="ll-card--expressive">
         <CardHeader>
           <div>
+            <span className="ll-badge ll-badge--ai" style={{ marginBottom: 8 }}>
+              Security Update
+            </span>
             <CardTitle>Set a new password</CardTitle>
             <CardDescription>
               Choose a strong password. All existing active sessions will be signed out.

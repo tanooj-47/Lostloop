@@ -4,6 +4,7 @@ import type { ClaimStatus, ClaimSummary } from "@lostloop/shared";
 import { Badge } from "../components/ui/Badge.js";
 import { Button } from "../components/ui/Button.js";
 import { Card, CardDescription, CardHeader, CardTitle } from "../components/ui/Card.js";
+import { EmptyState } from "../components/ui/EmptyState.js";
 import { useAuth } from "../context/AuthContext.js";
 import { ApiClientError, apiRequest } from "../lib/api-client.js";
 import { statusBadgeTone } from "./MyClaimsPage.js";
@@ -35,9 +36,12 @@ export function ClaimsReceivedPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <Card>
+      <section className="ll-page-banner ll-page-banner--mint">
         <CardHeader>
           <div>
+            <span className="ll-badge ll-badge--found" style={{ marginBottom: 8 }}>
+              Finder Review Inbox
+            </span>
             <CardTitle>Claims Received</CardTitle>
             <CardDescription>
               Review ownership claims submitted against your FOUND item reports.
@@ -48,7 +52,7 @@ export function ClaimsReceivedPage() {
           </Link>
         </CardHeader>
 
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div className="ll-tab-bar">
           {(["ALL", "PENDING", "APPROVED", "REJECTED", "WITHDRAWN"] as const).map((tab) => (
             <Button
               key={tab}
@@ -60,7 +64,7 @@ export function ClaimsReceivedPage() {
             </Button>
           ))}
         </div>
-      </Card>
+      </section>
 
       {error ? (
         <div className="ll-alert ll-alert--error" role="alert">
@@ -75,17 +79,11 @@ export function ClaimsReceivedPage() {
           </p>
         </Card>
       ) : claims.length === 0 ? (
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle>No claims received</CardTitle>
-              <CardDescription>
-                No {filter === "ALL" ? "" : filter.toLowerCase() + " "}claims have been submitted
-                against your FOUND reports yet.
-              </CardDescription>
-            </div>
-          </CardHeader>
-        </Card>
+        <EmptyState
+          icon="0"
+          title="No claims received"
+          description={`No ${filter === "ALL" ? "" : filter.toLowerCase() + " "}claims have been submitted against your FOUND reports yet.`}
+        />
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {claims.map((claim) => (

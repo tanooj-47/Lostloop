@@ -4,6 +4,7 @@ import type { HandoverItem } from "@lostloop/shared";
 import { Badge } from "../components/ui/Badge.js";
 import { Button } from "../components/ui/Button.js";
 import { Card, CardDescription, CardHeader, CardTitle } from "../components/ui/Card.js";
+import { EmptyState } from "../components/ui/EmptyState.js";
 import { useAuth } from "../context/AuthContext.js";
 import { ApiClientError, apiRequest, resolveApiAssetUrl } from "../lib/api-client.js";
 
@@ -99,9 +100,12 @@ export function HandoversPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <Card>
+      <section className="ll-page-banner ll-page-banner--mint">
         <CardHeader>
           <div>
+            <span className="ll-badge ll-badge--found" style={{ marginBottom: 8 }}>
+              Two-Party Return Verification
+            </span>
             <CardTitle>Item Handover Center</CardTitle>
             <CardDescription>
               Track two-party physical return confirmations for approved claims. An item is marked
@@ -113,7 +117,7 @@ export function HandoversPage() {
           </Button>
         </CardHeader>
 
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div className="ll-tab-bar">
           {(
             [
               ["ALL", "All"],
@@ -135,7 +139,7 @@ export function HandoversPage() {
             </Button>
           ))}
         </div>
-      </Card>
+      </section>
 
       {error ? (
         <div className="ll-alert ll-alert--error" role="alert">
@@ -150,9 +154,11 @@ export function HandoversPage() {
           </p>
         </Card>
       ) : filteredItems.length === 0 ? (
-        <Card>
-          <p className="ll-card-description">No handovers match the selected filter.</p>
-        </Card>
+        <EmptyState
+          icon="0"
+          title="No handovers to show"
+          description="No handovers match the selected filter."
+        />
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {filteredItems.map((item) => (
@@ -187,7 +193,7 @@ export function HandoversPage() {
                       </Badge>
                       <Badge tone="neutral">Your Role: {item.viewerRole}</Badge>
                     </div>
-                    <h3 style={{ margin: "6px 0 4px", fontSize: 16, color: "var(--ll-navy-900)" }}>
+                    <h3 style={{ margin: "6px 0 4px", fontSize: 16, color: "var(--ll-ink)" }}>
                       {item.reportTitle}
                     </h3>
                     <p className="ll-card-description" style={{ margin: 0 }}>

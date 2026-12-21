@@ -90,9 +90,12 @@ export function VerifyEmailPage() {
 
   return (
     <div className="ll-auth-wrap">
-      <Card>
+      <Card className="ll-card--expressive">
         <CardHeader>
           <div>
+            <span className="ll-badge ll-badge--found" style={{ marginBottom: 8 }}>
+              Identity Check
+            </span>
             <CardTitle>Email Verification</CardTitle>
             <CardDescription>
               Verify your email address to activate sign-in for your LostLoop account.

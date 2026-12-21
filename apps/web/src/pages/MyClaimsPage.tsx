@@ -4,6 +4,7 @@ import type { ClaimStatus, ClaimSummary } from "@lostloop/shared";
 import { Badge, type BadgeTone } from "../components/ui/Badge.js";
 import { Button } from "../components/ui/Button.js";
 import { Card, CardDescription, CardHeader, CardTitle } from "../components/ui/Card.js";
+import { EmptyState } from "../components/ui/EmptyState.js";
 import { useAuth } from "../context/AuthContext.js";
 import { ApiClientError, apiRequest } from "../lib/api-client.js";
 
@@ -58,9 +59,12 @@ export function MyClaimsPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <Card>
+      <section className="ll-page-banner">
         <CardHeader>
           <div>
+            <span className="ll-badge ll-badge--lost" style={{ marginBottom: 8 }}>
+              Claimant Tracker
+            </span>
             <CardTitle>My Claims</CardTitle>
             <CardDescription>
               Track the status of ownership claims you have submitted.
@@ -71,7 +75,7 @@ export function MyClaimsPage() {
           </Link>
         </CardHeader>
 
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div className="ll-tab-bar">
           {(["ALL", "PENDING", "APPROVED", "REJECTED", "WITHDRAWN"] as const).map((tab) => (
             <Button
               key={tab}
@@ -83,7 +87,7 @@ export function MyClaimsPage() {
             </Button>
           ))}
         </div>
-      </Card>
+      </section>
 
       {error ? (
         <div className="ll-alert ll-alert--error" role="alert">
@@ -98,16 +102,16 @@ export function MyClaimsPage() {
           </p>
         </Card>
       ) : claims.length === 0 ? (
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle>No claims found</CardTitle>
-              <CardDescription>
-                You do not have any {filter === "ALL" ? "" : filter.toLowerCase() + " "}claims.
-              </CardDescription>
-            </div>
-          </CardHeader>
-        </Card>
+        <EmptyState
+          icon="0"
+          title="No claims found"
+          description={`You do not have any ${filter === "ALL" ? "" : filter.toLowerCase() + " "}claims.`}
+          action={
+            <Link to="/reports" className="ll-btn ll-btn--primary ll-btn--sm">
+              Browse Found Items
+            </Link>
+          }
+        />
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {claims.map((claim) => (

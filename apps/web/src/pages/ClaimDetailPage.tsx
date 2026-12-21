@@ -153,7 +153,7 @@ export function ClaimDetailPage() {
         </div>
       ) : null}
 
-      <Card>
+      <Card className="ll-card--expressive">
         <CardHeader>
           <div>
             <div style={{ display: "flex", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>

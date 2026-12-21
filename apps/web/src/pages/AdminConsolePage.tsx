@@ -300,9 +300,12 @@ export function AdminConsolePage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <Card>
+      <section className="ll-page-banner ll-page-banner--ai">
         <CardHeader>
           <div>
+            <span className="ll-badge ll-badge--ai" style={{ marginBottom: 8 }}>
+              Trust &amp; Safety Operations
+            </span>
             <CardTitle>Admin Trust, Moderation &amp; Analytics</CardTitle>
             <CardDescription>
               Signed in as {user?.fullName} ({user?.role}). All administrative mutations are logged
@@ -315,21 +318,22 @@ export function AdminConsolePage() {
         <div
           role="tablist"
           aria-label="Admin sections"
-          style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}
+          className="ll-tab-bar"
+          style={{ marginTop: 4 }}
         >
           {TABS.map((t) => (
             <Button
               key={t.id}
               type="button"
               size="sm"
-              variant={activeTab === t.id ? "primary" : "secondary"}
+              variant={activeTab === t.id ? "navy" : "secondary"}
               onClick={() => navigate(t.id === "overview" ? "/admin" : `/admin/${t.id}`)}
             >
               {t.label}
             </Button>
           ))}
         </div>
-      </Card>
+      </section>
 
       {error ? (
         <Card>
@@ -421,47 +425,41 @@ export function AdminConsolePage() {
 
           {analytics ? (
             <>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
-                  gap: 12,
-                }}
-              >
-                <Card>
+              <div className="ll-kpi-grid">
+                <div className="ll-kpi-card ll-kpi-card--coral">
                   <CardDescription>Registered Users (Period) / Active (Snapshot)</CardDescription>
-                  <div style={{ fontSize: 28, fontWeight: 700 }}>{analytics.users.totalRegistered}</div>
-                  <div style={{ fontSize: 13, color: "var(--ll-muted)" }}>
+                  <div className="ll-kpi-value">{analytics.users.totalRegistered}</div>
+                  <div style={{ fontSize: 13, color: "var(--ll-text-secondary)" }}>
                     Active 7d: {analytics.users.activeLast7d} · Suspended: {analytics.users.suspendedCount}
                   </div>
-                </Card>
-                <Card>
+                </div>
+                <div className="ll-kpi-card ll-kpi-card--yellow">
                   <CardDescription>Public Reports (Lost / Found in Period)</CardDescription>
-                  <div style={{ fontSize: 28, fontWeight: 700 }}>
+                  <div className="ll-kpi-value">
                     {analytics.reports.totalLost} / {analytics.reports.totalFound}
                   </div>
-                  <div style={{ fontSize: 13, color: "var(--ll-muted)" }}>
+                  <div style={{ fontSize: 13, color: "var(--ll-text-secondary)" }}>
                     Open: {analytics.reports.openCount} · Moderated: {analytics.reports.moderatedHiddenOrRemovedCount}
                   </div>
-                </Card>
-                <Card>
+                </div>
+                <div className="ll-kpi-card ll-kpi-card--mint">
                   <CardDescription>Claims &amp; Reunifications (by resolved_at)</CardDescription>
-                  <div style={{ fontSize: 28, fontWeight: 700 }}>
+                  <div className="ll-kpi-value">
                     {analytics.reunifications.resolvedHandoversCount}
                   </div>
-                  <div style={{ fontSize: 13, color: "var(--ll-muted)" }}>
+                  <div style={{ fontSize: 13, color: "var(--ll-text-secondary)" }}>
                     Claims: {analytics.claims.totalSubmitted} (Approved: {analytics.claims.approvedCount})
                   </div>
-                </Card>
-                <Card>
+                </div>
+                <div className="ll-kpi-card ll-kpi-card--violet">
                   <CardDescription>Current Queue &amp; Alerts (Snapshot)</CardDescription>
-                  <div style={{ fontSize: 28, fontWeight: 700 }}>
+                  <div className="ll-kpi-value">
                     {analytics.moderation.openCasesCount} / {analytics.alerts.openAlertsCount}
                   </div>
-                  <div style={{ fontSize: 13, color: "var(--ll-muted)" }}>
+                  <div style={{ fontSize: 13, color: "var(--ll-text-secondary)" }}>
                     Critical Alerts: {analytics.alerts.bySeverity.CRITICAL} · High: {analytics.alerts.bySeverity.HIGH}
                   </div>
-                </Card>
+                </div>
               </div>
 
               <div
