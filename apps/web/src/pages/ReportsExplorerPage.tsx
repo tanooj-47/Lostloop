@@ -10,7 +10,9 @@ import {
 import { ReportCard } from "../components/reports/ReportCard.js";
 import { Button } from "../components/ui/Button.js";
 import { Card, CardDescription, CardHeader, CardTitle } from "../components/ui/Card.js";
+import { EmptyState } from "../components/ui/EmptyState.js";
 import { Input } from "../components/ui/Input.js";
+import { SkeletonCardGrid } from "../components/ui/Skeleton.js";
 import { useAuth } from "../context/AuthContext.js";
 import { ApiClientError, apiRequest } from "../lib/api-client.js";
 
@@ -81,9 +83,12 @@ export function ReportsExplorerPage() {
 
   return (
     <>
-      <Card style={{ marginBottom: 22 }}>
+      <Card className="ll-card--expressive" style={{ marginBottom: 24 }}>
         <CardHeader>
           <div>
+            <span className="ll-badge ll-badge--ai" style={{ marginBottom: 8 }}>
+              Community Discovery
+            </span>
             <CardTitle>Reports Explorer</CardTitle>
             <CardDescription>
               Browse publicly visible lost and found item reports across the community.
@@ -99,6 +104,28 @@ export function ReportsExplorerPage() {
             </Link>
           )}
         </CardHeader>
+
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }} role="group" aria-label="Quick report type filter">
+          {(
+            [
+              { value: "", label: "All Items" },
+              { value: "LOST", label: "Lost Items" },
+              { value: "FOUND", label: "Found Items" },
+            ] as const
+          ).map((item) => (
+            <Button
+              key={item.label}
+              size="sm"
+              variant={reportType === item.value ? "navy" : "secondary"}
+              onClick={() => {
+                setReportType(item.value);
+                setPage(1);
+              }}
+            >
+              {item.label}
+            </Button>
+          ))}
+        </div>
 
         <div className="ll-filter-bar">
           <Input
@@ -231,22 +258,30 @@ export function ReportsExplorerPage() {
           {error}
         </div>
       ) : loading ? (
-        <Card>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <p className="ll-card-description" role="status">
             Loading reports...
           </p>
-        </Card>
+          <SkeletonCardGrid count={3} />
+        </div>
       ) : !data || data.items.length === 0 ? (
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle>No matching reports found</CardTitle>
-              <CardDescription>
-                Try adjusting your search or filter criteria, or submit a new report.
-              </CardDescription>
+        <EmptyState
+          icon="0"
+          title="No matching reports found"
+          description="Try adjusting your search or filter criteria, or submit a new report."
+          action={
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
+              <Button variant="secondary" size="sm" onClick={clearFilters}>
+                Reset Filters
+              </Button>
+              {isAuthenticated ? (
+                <Link to="/reports/new" className="ll-btn ll-btn--primary ll-btn--sm">
+                  Submit a Report
+                </Link>
+              ) : null}
             </div>
-          </CardHeader>
-        </Card>
+          }
+        />
       ) : (
         <>
           <div className="ll-report-grid">
@@ -256,7 +291,7 @@ export function ReportsExplorerPage() {
           </div>
 
           <div className="ll-pagination">
-            <span style={{ fontSize: 13.5, color: "var(--ll-text-secondary)" }}>
+            <span style={{ fontSize: 13.5, color: "var(--ll-text-secondary)", fontWeight: 600 }}>
               Showing page {data.pagination.page} of {data.pagination.totalPages} (
               {data.pagination.total} total)
             </span>

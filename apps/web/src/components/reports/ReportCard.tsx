@@ -11,7 +11,7 @@ export function ReportCard({ report }: { report: PublicItemReport }) {
 
   return (
     <article className="ll-report-card">
-      <Link to={`/reports/${report.id}`} style={{ display: "block" }}>
+      <Link to={`/reports/${report.id}`} className="ll-report-thumb-wrap" style={{ display: "block" }}>
         {firstImage ? (
           <img
             src={resolveApiAssetUrl(firstImage.url)}
@@ -30,6 +30,7 @@ export function ReportCard({ report }: { report: PublicItemReport }) {
               report.reportType === "LOST" ? "ll-badge--lost" : "ll-badge--found"
             }`}
           >
+            <span aria-hidden="true">{report.reportType === "LOST" ? "●" : "◆"}</span>
             {report.reportType}
           </span>
           <Badge
@@ -41,23 +42,25 @@ export function ReportCard({ report }: { report: PublicItemReport }) {
           </Badge>
         </div>
 
-        <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>
-          <Link to={`/reports/${report.id}`} className="ll-link" style={{ color: "inherit" }}>
+        <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, lineHeight: 1.3 }}>
+          <Link to={`/reports/${report.id}`} style={{ color: "inherit" }}>
             {report.title}
           </Link>
         </h3>
 
         <p style={{ margin: 0, fontSize: 13.5, color: "var(--ll-text-secondary)" }}>
-          {categoryLabel} · {report.locationDescription}
+          <strong>{categoryLabel}</strong> · {report.locationDescription}
         </p>
 
         <div
           style={{
             marginTop: "auto",
-            paddingTop: 8,
+            paddingTop: 10,
             borderTop: "1px solid var(--ll-border-subtle)",
             display: "flex",
             justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 6,
             fontSize: 12,
             color: "var(--ll-text-muted)",
           }}

@@ -1,53 +1,87 @@
 :root {
-  /* Brand Navy Surfaces */
-  --ll-navy-950: #060e1a;
-  --ll-navy-900: #0a1628;
-  --ll-navy-800: #11223d;
-  --ll-navy-700: #1a3256;
+  /* Core Brand Palette */
+  --ll-cream: #f7f1e8;
+  --ll-cream-deep: #efe6d8;
+  --ll-surface: #fbf8f3;
+  --ll-surface-pure: #ffffff;
+  --ll-ink: #242326;
+  --ll-ink-secondary: #4d4a52;
+  --ll-ink-muted: #6a6670;
 
-  /* Light Workspace Surfaces */
-  --ll-bg-canvas: #f5f7fb;
-  --ll-bg-surface: #ffffff;
-  --ll-bg-subtle: #eef2f8;
+  /* Expressive Accents */
+  --ll-coral: #ff6947;
+  --ll-coral-hover: #ff532c;
+  --ll-coral-soft: #ffe4dc;
+  --ll-coral-ink: #8f230b;
 
-  /* Text */
-  --ll-text-primary: #0f172a;
-  --ll-text-secondary: #475569;
-  --ll-text-muted: #64748b;
-  --ll-text-inverse: #f8fafc;
-  --ll-text-inverse-muted: #94a3b8;
+  --ll-violet: #5946e8;
+  --ll-violet-hover: #4734d4;
+  --ll-violet-soft: #ece9fe;
+  --ll-violet-ink: #3523b8;
+
+  --ll-yellow: #ffd65a;
+  --ll-yellow-hover: #f7c73b;
+  --ll-yellow-soft: #fff5d1;
+  --ll-yellow-ink: #6e4e00;
+
+  --ll-mint: #9edfc6;
+  --ll-mint-soft: #e2f7ee;
+  --ll-mint-ink: #12523a;
+
+  /* Semantic Aliases (preserving legacy variable names cleanly) */
+  --ll-bg-canvas: var(--ll-cream);
+  --ll-bg-surface: var(--ll-surface);
+  --ll-bg-subtle: var(--ll-cream-deep);
+  --ll-text-primary: var(--ll-ink);
+  --ll-text-secondary: var(--ll-ink-secondary);
+  --ll-text-muted: var(--ll-ink-muted);
+  --ll-text-inverse: var(--ll-cream);
+  --ll-text-inverse-muted: #cfc8be;
 
   /* Borders */
-  --ll-border-subtle: #e2e8f0;
-  --ll-border-strong: #cbd5e1;
+  --ll-border-subtle: rgba(36, 35, 38, 0.14);
+  --ll-border-strong: rgba(36, 35, 38, 0.34);
+  --ll-border-ink: var(--ll-ink);
 
-  /* Accents */
-  --ll-accent-primary: #2563eb;
-  --ll-accent-primary-hover: #1d4ed8;
-  --ll-accent-sky: #0ea5e9;
-  --ll-accent-soft: #eff6ff;
+  /* Accent Aliases */
+  --ll-accent-primary: var(--ll-coral);
+  --ll-accent-primary-hover: var(--ll-coral-hover);
+  --ll-accent-sky: var(--ll-violet);
+  --ll-accent-soft: var(--ll-coral-soft);
 
-  /* Status */
-  --ll-status-ok-bg: #ecfdf5;
-  --ll-status-ok-text: #047857;
-  --ll-status-ok-border: #a7f3d0;
+  /* Status Semantics (WCAG 2.2 AA contrast verified) */
+  --ll-status-ok-bg: var(--ll-mint-soft);
+  --ll-status-ok-text: var(--ll-mint-ink);
+  --ll-status-ok-border: #6bc7a4;
 
-  --ll-status-warn-bg: #fffbeb;
-  --ll-status-warn-text: #b45309;
-  --ll-status-warn-border: #fde68a;
+  --ll-status-warn-bg: var(--ll-yellow-soft);
+  --ll-status-warn-text: var(--ll-yellow-ink);
+  --ll-status-warn-border: #e5b734;
 
-  --ll-status-err-bg: #fef2f2;
-  --ll-status-err-text: #b91c1c;
-  --ll-status-err-border: #fecaca;
+  --ll-status-err-bg: #fdecec;
+  --ll-status-err-text: #9e1c1e;
+  --ll-status-err-border: #f2a7a8;
 
   /* Typography */
-  --ll-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --ll-font-display: "Plus Jakarta Sans", "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --ll-font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --ll-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Radius & Elevation */
-  --ll-radius-sm: 6px;
-  --ll-radius-md: 10px;
-  --ll-radius-lg: 14px;
-  --ll-shadow-sm: 0 1px 2px rgba(10, 22, 40, 0.05);
-  --ll-shadow-md: 0 6px 20px rgba(10, 22, 40, 0.07);
+  /* Radii */
+  --ll-radius-sm: 10px;
+  --ll-radius-md: 14px;
+  --ll-radius-lg: 20px;
+  --ll-radius-xl: 26px;
+  --ll-radius-pill: 999px;
+
+  /* Elevation & Selective Neo-Brutalist Shadows */
+  --ll-shadow-sm: 0 2px 8px rgba(36, 35, 38, 0.05);
+  --ll-shadow-md: 0 12px 30px rgba(36, 35, 38, 0.08);
+  --ll-shadow-hard-sm: 2px 2px 0 var(--ll-ink);
+  --ll-shadow-hard: 4px 4px 0 var(--ll-ink);
+
+  /* Motion */
+  --ll-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ll-dur-fast: 140ms;
+  --ll-dur-med: 220ms;
 }

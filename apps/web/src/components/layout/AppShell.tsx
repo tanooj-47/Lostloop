@@ -5,8 +5,11 @@ import { Navbar } from "./Navbar.js";
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="ll-shell">
+      <a href="#main-content" className="ll-skip-link">
+        Skip to main content
+      </a>
       <Navbar />
-      <main className="ll-main">
+      <main id="main-content" className="ll-main">
         <div className="ll-container">{children}</div>
       </main>
       <footer className="ll-footer">
@@ -14,7 +17,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           <span>
             <strong>{BRAND.name}</strong> — {BRAND.tagline}
           </span>
-          <span className="ll-mono">Phase 5 · AI Matching</span>
+          <div className="ll-footer-pills">
+            <span className="ll-footer-pill">AI Multimodal Matching</span>
+            <span className="ll-footer-pill">Two-Party Handovers</span>
+          </div>
         </div>
       </footer>
     </div>

@@ -69,8 +69,26 @@ export function RegisterPage() {
   };
 
   return (
-    <div className="ll-auth-wrap">
-      <Card>
+    <div className="ll-auth-split">
+      <aside className="ll-auth-aside" aria-label="Why verify your LostLoop account">
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <span className="ll-auth-aside-badge">Trust &amp; Safety First</span>
+          <h2 style={{ margin: 0, fontSize: 28, lineHeight: 1.15 }}>
+            Join a safer lost-and-found loop.
+          </h2>
+          <p style={{ margin: 0, fontSize: 14.5, opacity: 0.88, lineHeight: 1.6 }}>
+            Email verification keeps ownership claims accountable and protects private identifying
+            details from public exposure.
+          </p>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 13.5 }}>
+          <span>● Upload item photos &amp; location clues</span>
+          <span>● Receive AI match notifications</span>
+          <span>● Confirm returns with two-party handovers</span>
+        </div>
+      </aside>
+
+      <Card className="ll-card--expressive">
         <CardHeader>
           <div>
             <CardTitle>Create your LostLoop account</CardTitle>
@@ -136,7 +154,7 @@ export function RegisterPage() {
               autoComplete="new-password"
               required
             />
-            <Button type="submit" variant="primary" disabled={submitting}>
+            <Button type="submit" variant="primary" size="lg" disabled={submitting}>
               {submitting ? "Creating Account..." : "Create Account"}
             </Button>
           </form>
@@ -149,6 +167,9 @@ export function RegisterPage() {
               Sign in
             </Link>
           </span>
+          <Link to="/verify-email" className="ll-link">
+            Verify email
+          </Link>
         </div>
       </Card>
     </div>

@@ -9,6 +9,7 @@ import {
 import { Badge, type BadgeTone } from "../components/ui/Badge.js";
 import { Button } from "../components/ui/Button.js";
 import { Card, CardDescription, CardHeader, CardTitle } from "../components/ui/Card.js";
+import { EmptyState } from "../components/ui/EmptyState.js";
 import { useAuth } from "../context/AuthContext.js";
 import { ApiClientError, apiRequest, resolveApiAssetUrl } from "../lib/api-client.js";
 
@@ -75,13 +76,16 @@ export function MatchesPage() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <Card>
+      <Card className="ll-card--ai">
         <CardHeader>
           <div>
+            <span className="ll-badge ll-badge--ai" style={{ marginBottom: 8 }}>
+              Multimodal Vector Matching
+            </span>
             <CardTitle>AI Match Suggestions</CardTitle>
             <CardDescription>
               Potential LOST and FOUND matches ranked by semantic, visual, attribute, and
-              spatiotemporal relevance scores.
+              spatiotemporal relevance scores. Suggestions are leads only and do not prove ownership.
             </CardDescription>
           </div>
           <div className="ll-field" style={{ minWidth: 160 }}>
@@ -133,20 +137,16 @@ export function MatchesPage() {
           </p>
         </Card>
       ) : !data || data.items.length === 0 ? (
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle>No match suggestions found</CardTitle>
-              <CardDescription>
-                Matches are generated automatically when open LOST and FOUND reports share
-                compatible attributes.
-              </CardDescription>
-            </div>
+        <EmptyState
+          icon="AI"
+          title="No match suggestions found"
+          description="Matches are generated automatically when open LOST and FOUND reports share compatible attributes."
+          action={
             <Link to="/reports" className="ll-btn ll-btn--secondary ll-btn--sm">
               Browse Reports
             </Link>
-          </CardHeader>
-        </Card>
+          }
+        />
       ) : (
         <>
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -214,6 +214,16 @@ export function MatchesPage() {
                           For your {ownReport.reportType} report:{" "}
                           <strong>{ownReport.title}</strong>
                         </CardDescription>
+                        <div
+                          className="ll-score-bar-track"
+                          aria-label={`Match score ${scorePct} percent`}
+                          style={{ margin: "10px 0 8px", maxWidth: 260 }}
+                        >
+                          <div
+                            className="ll-score-bar-fill"
+                            style={{ width: `${Math.min(100, Math.max(0, scorePct))}%` }}
+                          />
+                        </div>
                         {match.explanations.length > 0 ? (
                           <p
                             style={{

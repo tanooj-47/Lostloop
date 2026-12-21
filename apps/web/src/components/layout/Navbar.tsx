@@ -73,7 +73,7 @@ export function Navbar() {
                 to="/reports/new"
                 onClick={closeMenu}
                 className={({ isActive }) =>
-                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+                  `ll-nav-link ll-nav-link--cta ${isActive ? "ll-nav-link--active" : ""}`.trim()
                 }
               >
                 Submit Report
@@ -163,7 +163,7 @@ export function Navbar() {
                 to="/register"
                 onClick={closeMenu}
                 className={({ isActive }) =>
-                  `ll-nav-link ${isActive ? "ll-nav-link--active" : ""}`.trim()
+                  `ll-nav-link ll-nav-link--cta ${isActive ? "ll-nav-link--active" : ""}`.trim()
                 }
               >
                 Create Account
