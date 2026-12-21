@@ -1,0 +1,67 @@
+services:
+  - type: web
+    name: lostloop-api
+    runtime: docker
+    dockerfilePath: ./infrastructure/docker/api/Dockerfile
+    plan: free
+    dockerCommand: sh -c "node dist/db/migrate.js && node dist/server.js"
+    healthCheckPath: /api/v1/health/live
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: API_HOST
+        value: 0.0.0.0
+      - key: API_PORT
+        value: 4000
+      - key: TRUST_PROXY
+        value: 1
+      - key: RUN_WORKERS_IN_API
+        value: true
+      - key: QUEUE_DRIVER
+        value: pg
+      - key: AI_PROVIDER
+        value: cloudflare_workers_ai
+      - key: AI_WORKERS_MODEL
+        value: "@cf/google/embeddinggemma-2"
+      - key: AI_WORKERS_MODEL_VERSION
+        value: "embeddinggemma-2@v1-512d"
+      - key: AI_EMBEDDING_DIMENSIONS
+        value: 512
+      - key: STORAGE_PROVIDER
+        value: s3
+      - key: S3_REGION
+        value: us-east-1
+      - key: S3_FORCE_PATH_STYLE
+        value: true
+      - key: EMAIL_PROVIDER
+        value: resend
+      - key: COOKIE_SECURE
+        value: true
+      - key: COOKIE_SAMESITE
+        value: none
+      - key: DATABASE_URL
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: INTERNAL_CRON_SECRET
+        generateValue: true

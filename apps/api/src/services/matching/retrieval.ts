@@ -181,3 +181,93 @@ export async function deactivateActiveEmbedding(
     [reportId, modality],
   );
 }
+
+/**
+ * Stages a READY embedding without changing the currently active model version.
+ * Used for zero-downtime shadow backfill before controlled activation.
+ */
+export async function stageReadyEmbedding(params: {
+  reportId: string;
+  modality: "TEXT" | "IMAGE";
+  provider: string;
+  model: string;
+  modelVersion: string;
+  dimensions: number;
+  contentHash: string;
+  vector: number[];
+  vectorLiteral: string;
+}): Promise<string> {
+  validateFiniteVector(params.vector, params.dimensions);
+  const res = await getPool().query<{ id: string }>(
+    `INSERT INTO report_embedding_versions (
+       report_id, modality, provider, model, model_version, dimensions,
+       content_hash, vector_data, status, is_active, error_message
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::vector, 'READY', FALSE, NULL)
+     ON CONFLICT (report_id, modality, model, model_version) DO UPDATE SET
+       provider = EXCLUDED.provider,
+       dimensions = EXCLUDED.dimensions,
+       content_hash = EXCLUDED.content_hash,
+       vector_data = EXCLUDED.vector_data,
+       status = 'READY',
+       error_message = NULL
+     RETURNING id`,
+    [
+      params.reportId,
+      params.modality,
+      params.provider,
+      params.model,
+      params.modelVersion,
+      params.dimensions,
+      params.contentHash,
+      params.vectorLiteral,
+    ],
+  );
+  return res.rows[0]!.id;
+}
+
+/**
+ * Atomically activates a staged READY model version for all reports that have it,
+ * preserving older versions with is_active = FALSE for instant rollback.
+ */
+export async function activateEmbeddingModelVersion(params: {
+  modality: "TEXT" | "IMAGE";
+  model: string;
+  modelVersion: string;
+}): Promise<{ activated: number }> {
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `UPDATE report_embedding_versions cur
+       SET is_active = FALSE
+       FROM report_embedding_versions target
+       WHERE cur.report_id = target.report_id
+         AND cur.modality = $1
+         AND cur.is_active = TRUE
+         AND target.modality = $1
+         AND target.model = $2
+         AND target.model_version = $3
+         AND target.status = 'READY'
+         AND cur.id <> target.id`,
+      [params.modality, params.model, params.modelVersion],
+    );
+    const actRes = await client.query(
+      `UPDATE report_embedding_versions
+       SET is_active = TRUE
+       WHERE modality = $1
+         AND model = $2
+         AND model_version = $3
+         AND status = 'READY'
+         AND is_active = FALSE`,
+      [params.modality, params.model, params.modelVersion],
+    );
+    await client.query("COMMIT");
+    return { activated: actRes.rowCount ?? 0 };
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}

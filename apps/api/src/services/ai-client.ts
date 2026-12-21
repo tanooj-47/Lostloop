@@ -1,4 +1,5 @@
 import { getEnv } from "../config/env.js";
+import { WorkersAiClient } from "./workers-ai-client.js";
 
 export interface EmbeddingResult {
   provider: string;
@@ -106,7 +107,9 @@ let aiClient: AiClient | null = null;
 
 export function getAiClient(): AiClient {
   if (!aiClient) {
-    aiClient = new HttpAiClient();
+    const env = getEnv();
+    aiClient =
+      env.AI_PROVIDER === "cloudflare_workers_ai" ? new WorkersAiClient() : new HttpAiClient();
   }
   return aiClient;
 }

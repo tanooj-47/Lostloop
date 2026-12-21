@@ -1,0 +1,7 @@
+{
+  "buildCommand": "pnpm --filter @lostloop/shared build && pnpm --filter @lostloop/web build",
+  "outputDirectory": "apps/web/dist",
+  "rewrites": [
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}

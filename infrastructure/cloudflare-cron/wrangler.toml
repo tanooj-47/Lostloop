@@ -1,0 +1,14 @@
+name = "lostloop-cron"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[triggers]
+crons = ["*/10 * * * *"]
+
+[vars]
+# Set to your live Render API URL before deploying (e.g. https://lostloop-api.onrender.com)
+API_BASE_URL = "https://lostloop-api.onrender.com"
+DRAIN_TIMEOUT_MS = "25000"
+
+# Required Cloudflare secret (set via `npx wrangler secret put INTERNAL_CRON_SECRET`):
+# INTERNAL_CRON_SECRET

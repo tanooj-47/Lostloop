@@ -415,17 +415,18 @@ export async function retrieveMultimodalCandidates(params: {
 
   let textCandidates: CandidateRow[] = [];
   if (hasTextVec) {
-    const useMiniLmHnsw =
-      textDimensions === 384 && textModel === "sentence-transformers/all-MiniLM-L6-v2";
+    const useTextHnsw =
+      (textDimensions === 384 && textModel === "sentence-transformers/all-MiniLM-L6-v2") ||
+      (textDimensions === 512 && textModel === "@cf/google/embeddinggemma-2");
     const textSql = buildPrefilteredModalityQuery({
       modality: "TEXT",
-      useHnsw: useMiniLmHnsw,
-      dims: 384,
-      modelLiteral: "sentence-transformers/all-MiniLM-L6-v2",
+      useHnsw: useTextHnsw,
+      dims: textDimensions!,
+      modelLiteral: textModel!,
       category,
       oppositeType,
     });
-    const textParams = useMiniLmHnsw
+    const textParams = useTextHnsw
       ? [textVectorText, reportId, textLimit, textModelVersion]
       : [
           textVectorText,
@@ -442,17 +443,19 @@ export async function retrieveMultimodalCandidates(params: {
 
   let imageCandidates: CandidateRow[] = [];
   if (hasImageVec) {
-    const useClipHnsw =
-      imageDimensions === 512 && imageModel === "openai/clip-vit-base-patch32";
+    const useImageHnsw =
+      imageDimensions === 512 &&
+      (imageModel === "openai/clip-vit-base-patch32" ||
+        imageModel === "@cf/google/embeddinggemma-2");
     const imgSql = buildPrefilteredModalityQuery({
       modality: "IMAGE",
-      useHnsw: useClipHnsw,
+      useHnsw: useImageHnsw,
       dims: 512,
-      modelLiteral: "openai/clip-vit-base-patch32",
+      modelLiteral: imageModel!,
       category,
       oppositeType,
     });
-    const imgParams = useClipHnsw
+    const imgParams = useImageHnsw
       ? [imageVectorText, reportId, imageLimit, imageModelVersion]
       : [
           imageVectorText,

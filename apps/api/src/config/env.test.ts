@@ -106,4 +106,25 @@ describe("parseEnv", () => {
     expect(env.RUN_WORKERS_IN_API).toBe(false);
     expect(env.DB_STATEMENT_TIMEOUT_MS).toBe(15_000);
   });
+
+  it("requires Cloudflare credentials when AI_PROVIDER is cloudflare_workers_ai", () => {
+    expect(() =>
+      parseEnv({
+        DATABASE_URL: "postgresql://lostloop:secret@localhost:5432/lostloop",
+        AI_PROVIDER: "cloudflare_workers_ai",
+      }),
+    ).toThrow(/CLOUDFLARE_ACCOUNT_ID/i);
+
+    const env = parseEnv({
+      DATABASE_URL: "postgresql://lostloop:secret@localhost:5432/lostloop",
+      AI_PROVIDER: "cloudflare_workers_ai",
+      CLOUDFLARE_ACCOUNT_ID: "acc-123",
+      CLOUDFLARE_API_TOKEN: "tok-123",
+      QUEUE_DRIVER: "pg",
+    });
+    expect(env.AI_PROVIDER).toBe("cloudflare_workers_ai");
+    expect(env.AI_EMBEDDING_DIMENSIONS).toBe(512);
+    expect(env.AI_WORKERS_MODEL_VERSION).toBe("embeddinggemma-2@v1-512d");
+    expect(env.QUEUE_DRIVER).toBe("pg");
+  });
 });

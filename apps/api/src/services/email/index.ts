@@ -1,6 +1,7 @@
 import { getEnv } from "../../config/env.js";
 import type { EmailProvider } from "./email-provider.js";
 import { InMemoryEmailProvider } from "./memory-email-provider.js";
+import { ResendEmailProvider } from "./resend-email-provider.js";
 import { SmtpEmailProvider } from "./smtp-email-provider.js";
 
 let provider: EmailProvider | null = null;
@@ -8,8 +9,13 @@ let provider: EmailProvider | null = null;
 export function getEmailProvider(): EmailProvider {
   if (!provider) {
     const env = getEnv();
-    provider =
-      env.EMAIL_PROVIDER === "memory" ? new InMemoryEmailProvider() : new SmtpEmailProvider();
+    if (env.EMAIL_PROVIDER === "memory") {
+      provider = new InMemoryEmailProvider();
+    } else if (env.EMAIL_PROVIDER === "resend") {
+      provider = new ResendEmailProvider();
+    } else {
+      provider = new SmtpEmailProvider();
+    }
   }
   return provider;
 }
