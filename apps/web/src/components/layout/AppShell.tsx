@@ -3,18 +3,8 @@ import { Link, NavLink, useNavigate } from "react-router-dom";
 import { BRAND } from "@lostloop/shared";
 import { useAuth } from "../../context/AuthContext.js";
 import { NotificationBell } from "../notifications/NotificationBell.js";
+import { BrandMark } from "../ui/BrandMark.js";
 import { Navbar } from "./Navbar.js";
-
-function BrandLogo() {
-  return (
-    <span className="ll-brand-mark" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-      </svg>
-    </span>
-  );
-}
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { isAuthenticated, user, logout } = useAuth();
@@ -79,7 +69,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         className={`ll-sidebar ${sidebarOpen ? "ll-sidebar--open" : ""}`.trim()}
       >
         <Link to="/" className="ll-brand" onClick={closeSidebar} style={{ padding: "4px 6px" }}>
-          <BrandLogo />
+          <BrandMark />
           <span className="ll-brand-text">
             <span className="ll-brand-name">{BRAND.name}</span>
             <span className="ll-brand-tagline">Community Lost &amp; Found</span>
