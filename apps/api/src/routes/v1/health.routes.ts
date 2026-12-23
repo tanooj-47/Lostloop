@@ -93,6 +93,34 @@ healthRouter.get("/live", (req, res) => {
   });
 });
 
+function checkEmailHealth(
+  emailProvider: string,
+  resendApiKey: string,
+): DependencyCheck & { configured?: boolean; mode?: string } {
+  if (emailProvider === "deferred") {
+    return {
+      status: "down",
+      configured: false,
+      mode: "deferred",
+      details: "Email delivery is deferred (not configured)",
+    };
+  }
+  if (emailProvider === "resend") {
+    const configured = Boolean(resendApiKey.trim());
+    return {
+      status: configured ? "up" : "down",
+      configured,
+      mode: "resend",
+      ...(!configured ? { details: "RESEND_API_KEY is missing" } : {}),
+    };
+  }
+  return {
+    status: "up",
+    configured: true,
+    mode: emailProvider,
+  };
+}
+
 async function handleReadiness(req: Request, res: Response, next: NextFunction) {
   try {
     const env = getEnv();
@@ -143,6 +171,7 @@ async function handleReadiness(req: Request, res: Response, next: NextFunction) 
           ...(!isProd && storageHealth.details ? { details: storageHealth.details } : {}),
         },
         ai: aiHealth,
+        email: checkEmailHealth(env.EMAIL_PROVIDER, env.RESEND_API_KEY),
       },
     };
 

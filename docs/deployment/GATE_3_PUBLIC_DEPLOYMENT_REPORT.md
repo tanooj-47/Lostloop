@@ -17,7 +17,7 @@
 | **First-Admin Bootstrap (`db:bootstrap-admin`)** | **LOCALLY VERIFIED** | `apps/api/src/db/bootstrap-admin.ts` promotes an existing verified user via `BOOTSTRAP_ADMIN_EMAIL` only when zero `ADMIN` users exist. |
 | **Render Free API (`render.yaml`)** | **BLOCKED ON DASHBOARD ACTION** | `render.yaml` (`free`, `dockerCommand: sh -c "node dist/db/migrate.js && node dist/server.js"`) **LOCALLY VERIFIED**; requires GitHub push + Render Blueprint creation. |
 | **Vercel Hobby Frontend (`vercel.json`)** | **BLOCKED ON DASHBOARD ACTION** | Root `vercel.json` + Vite production build **LOCALLY VERIFIED**; local Windows CLI hit `EPERM` symlink error in `builders-vlt` cache â€” deploy via Git-connected Vercel Dashboard once Render URL is live. |
-| **Resend Free Email (`ResendEmailProvider`)** | **BLOCKED ON CREDENTIALS** | `resend-email-provider.ts` (10s timeout, outbox retries/dedupe) **IMPLEMENTED**; `RESEND_API_KEY` & verified sender domain not configured locally. |
+| **Resend Free Email (`ResendEmailProvider` / `DeferredEmailProvider`)** | **DEFERRED (NO DOMAIN)** | `EMAIL_PROVIDER=deferred` is active in `render.yaml` so API starts with $0 and zero email credentials/domain; `ResendEmailProvider` remains preserved for future activation. |
 
 ---
 
@@ -76,7 +76,11 @@
 - **Vercel (`EPERM: operation not permitted, symlink`):** Caused by Windows local filesystem symlink restrictions in Vercel CLI's `%LOCALAPPDATA%\com.vercel.cli\Cache\builders-vlt` cache. Resolution: Deploy via **Git-connected Vercel Dashboard** (Linux build container) using root [vercel.json](../../vercel.json) (`pnpm --filter @lostloop/shared build && pnpm --filter @lostloop/web build`, output `apps/web/dist`, `VITE_API_BASE_URL` set in Vercel env).
 - **Render Free Limitations:** `512 MB` RAM, `0.1` vCPU, `750 hrs/mo` pooled, `15m` idle spin-down (~30â€“60s cold start), ephemeral disk (mitigated by `STORAGE_PROVIDER=s3` + Neon Object Storage; background jobs drained by `RUN_WORKERS_IN_API=true` + Cloudflare Cron Worker).
 - **Neon Object Storage:** Bucket `lostloop-uploads` (`private`) exists; `Default object storage credential` (`<neon-access-key-id>`) exists on Neon, but its secret is only shown at creation timeâ€”generate/copy S3 credentials in **Neon Console â†’ `lostloop` â†’ Storage** when configuring Render.
-- **Resend:** Requires creating a free account at `resend.com`, generating `RESEND_API_KEY`, and verifying a sending domain (or using `onboarding@resend.dev` for owner-only testing).
+- **Resend & Deferred Email Mode:**
+  - Resend requires `RESEND_API_KEY` and a verified sending domain; because no domain is purchased for the $0 deployment, `render.yaml` sets `EMAIL_PROVIDER=deferred` (and `PORT=4000` for Render's port scanner) so no paid email service or Resend credentials are required to start the API.
+  - **What works now:** In-app notifications (`notifications` table) and `notification_outbox` event creation work normally; `DeferredEmailProvider` throws `EmailDeferredError` (`503 EMAIL_DEFERRED`), `processOutboxEvent` preserves outbox rows as `PENDING` with `attempts = 0` and pushes `next_retry_at` `+24h`, `/api/v1/internal/cron/drain` skips outbox draining when `EMAIL_PROVIDER=deferred` (avoiding retry storms), and `/api/v1/health/ready` reports `checks.email = { status: "down", configured: false, mode: "deferred" }` while keeping the API ready (`200`).
+  - **What requires an email provider:** Outbound match/claim email delivery, email verification emails, and password-reset emails (not silently bypassed or marked sent).
+  - **Enabling Resend later:** Create a free `resend.com` account, verify a sending domain, and set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `EMAIL_FROM` in Render Environment Variables.
 
 ---
 

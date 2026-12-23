@@ -1,4 +1,5 @@
 import { getEnv } from "../../config/env.js";
+import { DeferredEmailProvider } from "./deferred-email-provider.js";
 import type { EmailProvider } from "./email-provider.js";
 import { InMemoryEmailProvider } from "./memory-email-provider.js";
 import { ResendEmailProvider } from "./resend-email-provider.js";
@@ -13,6 +14,8 @@ export function getEmailProvider(): EmailProvider {
       provider = new InMemoryEmailProvider();
     } else if (env.EMAIL_PROVIDER === "resend") {
       provider = new ResendEmailProvider();
+    } else if (env.EMAIL_PROVIDER === "deferred") {
+      provider = new DeferredEmailProvider();
     } else {
       provider = new SmtpEmailProvider();
     }

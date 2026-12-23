@@ -8,6 +8,7 @@ import type { Pool, PoolClient } from "pg";
 import { logger } from "../../config/logger.js";
 import { getPool } from "../../db/pool.js";
 import { AppError } from "../../errors/app-error.js";
+import { EmailDeferredError } from "../email/deferred-email-provider.js";
 import { getEmailProvider } from "../email/index.js";
 import { buildNotificationEmail } from "../email/templates.js";
 
@@ -368,7 +369,7 @@ function isEmailEnabledForEvent(prefs: NotificationPreferences, eventType: Notif
 export async function processOutboxEvent(
   outboxId: string,
   options?: { maxAttempts?: number },
-): Promise<"DISPATCHED" | "SKIPPED" | "ALREADY_PROCESSED" | "NOT_FOUND"> {
+): Promise<"DISPATCHED" | "SKIPPED" | "DEFERRED" | "ALREADY_PROCESSED" | "NOT_FOUND"> {
   const pool = getPool();
   const client = await pool.connect();
   const maxAttempts = options?.maxAttempts ?? 4;
@@ -445,6 +446,20 @@ export async function processOutboxEvent(
       await client.query("COMMIT");
       return "DISPATCHED";
     } catch (sendErr) {
+      if (sendErr instanceof EmailDeferredError) {
+        await client.query(
+          `UPDATE notification_outbox
+           SET status = 'PENDING',
+               last_error = $1,
+               next_retry_at = NOW() + INTERVAL '24 hours'
+           WHERE id = $2`,
+          ["EMAIL_DEFERRED: email delivery is deferred", event.id],
+        );
+        await client.query("COMMIT");
+        logger.info({ outboxId: event.id }, "Notification email delivery deferred; outbox record preserved as PENDING");
+        return "DEFERRED";
+      }
+
       const nextAttempts = event.attempts + 1;
       const errMsg = sendErr instanceof Error ? sendErr.message : String(sendErr);
       const nextStatus = nextAttempts >= maxAttempts ? "FAILED" : "PENDING";

@@ -46,6 +46,10 @@ export interface HealthReport {
     ai?: DependencyCheck & {
       modelsLoaded?: boolean;
     };
+    email?: DependencyCheck & {
+      configured?: boolean;
+      mode?: string;
+    };
   };
 }
 

@@ -48,14 +48,17 @@ export function createInternalRouter() {
         await scheduleRecurringReconciliation().catch(() => null);
         const detectionDrained = await drainPendingDetectionJobs(`cron-${process.pid}`, 25);
 
-        const pendingOutboxIds = await listPendingOutboxIds(25);
+        const emailDeferred = getEnv().EMAIL_PROVIDER === "deferred";
         let notificationsDrained = 0;
-        for (const outboxId of pendingOutboxIds) {
-          try {
-            await processOutboxEvent(outboxId, { maxAttempts: 4 });
-            notificationsDrained += 1;
-          } catch {
-            // Recorded on notification_outbox for retry
+        if (!emailDeferred) {
+          const pendingOutboxIds = await listPendingOutboxIds(25);
+          for (const outboxId of pendingOutboxIds) {
+            try {
+              await processOutboxEvent(outboxId, { maxAttempts: 4 });
+              notificationsDrained += 1;
+            } catch {
+              // Recorded on notification_outbox for retry
+            }
           }
         }
 
@@ -66,6 +69,7 @@ export function createInternalRouter() {
             matchingDrained,
             detectionDrained,
             notificationsDrained,
+            emailDeferred,
           },
         });
       } finally {

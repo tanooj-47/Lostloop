@@ -107,6 +107,31 @@ describe("parseEnv", () => {
     expect(env.DB_STATEMENT_TIMEOUT_MS).toBe(15_000);
   });
 
+  it("allows EMAIL_PROVIDER=deferred in production without Resend credentials, while still requiring RESEND_API_KEY for resend", () => {
+    const deferredEnv = parseEnv({
+      NODE_ENV: "production",
+      DATABASE_URL: "postgresql://lostloop:secret@db:5432/lostloop",
+      JWT_ACCESS_SECRET: "prod_secret_at_least_32_characters_long_12345",
+      CORS_ORIGIN: "https://lostloop.example.com",
+      APP_BASE_URL: "https://lostloop.example.com",
+      COOKIE_SECURE: "true",
+      EMAIL_PROVIDER: "deferred",
+    });
+    expect(deferredEnv.EMAIL_PROVIDER).toBe("deferred");
+
+    expect(() =>
+      parseEnv({
+        NODE_ENV: "production",
+        DATABASE_URL: "postgresql://lostloop:secret@db:5432/lostloop",
+        JWT_ACCESS_SECRET: "prod_secret_at_least_32_characters_long_12345",
+        CORS_ORIGIN: "https://lostloop.example.com",
+        APP_BASE_URL: "https://lostloop.example.com",
+        COOKIE_SECURE: "true",
+        EMAIL_PROVIDER: "resend",
+      }),
+    ).toThrow(/RESEND_API_KEY/i);
+  });
+
   it("requires Cloudflare credentials when AI_PROVIDER is cloudflare_workers_ai", () => {
     expect(() =>
       parseEnv({

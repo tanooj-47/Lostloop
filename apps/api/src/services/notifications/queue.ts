@@ -57,7 +57,7 @@ export function startNotificationWorker(): void {
 }
 
 export async function enqueueNotificationOutbox(outboxId: string | null): Promise<void> {
-  if (!outboxId || getEnv().NODE_ENV === "test") {
+  if (!outboxId || getEnv().NODE_ENV === "test" || getEnv().EMAIL_PROVIDER === "deferred") {
     return;
   }
 
@@ -96,6 +96,9 @@ export async function enqueueNotificationOutboxBatch(outboxIds: Array<string | n
 }
 
 export async function recoverPendingOutboxEvents(): Promise<number> {
+  if (getEnv().EMAIL_PROVIDER === "deferred") {
+    return 0;
+  }
   try {
     const ids = await listPendingOutboxIds(50);
     for (const id of ids) {

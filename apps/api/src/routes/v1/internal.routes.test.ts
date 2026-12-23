@@ -16,11 +16,16 @@ const {
   mockDrainDetection: vi.fn(async () => 1),
   mockListOutbox: vi.fn(async () => ["outbox-1"]),
   mockProcessOutbox: vi.fn(async () => "DISPATCHED"),
-  state: { cronSecret: "test-cron-secret-32-chars-long-abc" },
+  state: { cronSecret: "test-cron-secret-32-chars-long-abc", emailProvider: "smtp" },
 }));
 
 vi.mock("../../config/env.js", () => ({
-  getEnv: () => ({ INTERNAL_CRON_SECRET: state.cronSecret, NODE_ENV: "test", LOG_LEVEL: "silent" }),
+  getEnv: () => ({
+    INTERNAL_CRON_SECRET: state.cronSecret,
+    EMAIL_PROVIDER: state.emailProvider,
+    NODE_ENV: "test",
+    LOG_LEVEL: "silent",
+  }),
 }));
 vi.mock("../../services/matching/queue.js", () => ({
   drainPendingMatchingJobs: mockDrainMatching,
@@ -39,6 +44,7 @@ const { createInternalRouter } = await import("./internal.routes.js");
 describe("POST /api/v1/internal/cron/drain", () => {
   beforeEach(() => {
     state.cronSecret = "test-cron-secret-32-chars-long-abc";
+    state.emailProvider = "smtp";
     vi.clearAllMocks();
   });
 
@@ -73,6 +79,24 @@ describe("POST /api/v1/internal/cron/drain", () => {
       matchingDrained: 2,
       detectionDrained: 1,
       notificationsDrained: 1,
+      emailDeferred: false,
+    });
+  });
+
+  it("skips notification outbox draining without retry storm when EMAIL_PROVIDER=deferred", async () => {
+    state.emailProvider = "deferred";
+    const res = await request(buildTestApp())
+      .post("/api/v1/internal/cron/drain")
+      .set("Authorization", `Bearer ${state.cronSecret}`);
+    expect(res.status).toBe(200);
+    expect(mockListOutbox).not.toHaveBeenCalled();
+    expect(mockProcessOutbox).not.toHaveBeenCalled();
+    expect(res.body.data).toEqual({
+      skipped: false,
+      matchingDrained: 2,
+      detectionDrained: 1,
+      notificationsDrained: 0,
+      emailDeferred: true,
     });
   });
 });

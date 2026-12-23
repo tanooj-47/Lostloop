@@ -70,7 +70,7 @@ const envSchema = z
     COOKIE_SAMESITE: z.enum(["lax", "strict", "none"]).default("lax"),
     AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1000).default(20),
 
-    EMAIL_PROVIDER: z.enum(["smtp", "resend", "memory"]).default("smtp"),
+    EMAIL_PROVIDER: z.enum(["smtp", "resend", "deferred", "memory"]).default("smtp"),
     EMAIL_FROM: z.string().min(1).default("LostLoop <no-reply@lostloop.local>"),
     RESEND_API_KEY: z.string().optional().default(""),
     SMTP_HOST: z.string().min(1).default("localhost"),

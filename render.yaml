@@ -13,6 +13,8 @@ services:
         value: 0.0.0.0
       - key: API_PORT
         value: 4000
+      - key: PORT
+        value: 4000
       - key: TRUST_PROXY
         value: 1
       - key: RUN_WORKERS_IN_API
@@ -34,7 +36,7 @@ services:
       - key: S3_FORCE_PATH_STYLE
         value: true
       - key: EMAIL_PROVIDER
-        value: resend
+        value: deferred
       - key: COOKIE_SECURE
         value: true
       - key: COOKIE_SAMESITE
@@ -52,10 +54,6 @@ services:
       - key: S3_ACCESS_KEY_ID
         sync: false
       - key: S3_SECRET_ACCESS_KEY
-        sync: false
-      - key: RESEND_API_KEY
-        sync: false
-      - key: EMAIL_FROM
         sync: false
       - key: CORS_ORIGIN
         sync: false
