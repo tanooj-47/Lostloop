@@ -26,9 +26,10 @@ COPY --from=base /app/apps/api/src/db/migrations ./apps/api/dist/db/migrations
 COPY --from=base /app/apps/api/src/db/migrations ./apps/api/src/db/migrations
 COPY --from=base /app/apps/api/node_modules ./apps/api/node_modules
 
-RUN mkdir -p /app/uploads/evidence && chown -R node:node /app
+COPY infrastructure/docker/api/start.sh ./apps/api/start.sh
+RUN mkdir -p /app/uploads/evidence && sed -i 's/\r$//' /app/apps/api/start.sh && chmod +x /app/apps/api/start.sh && chown -R node:node /app
 USER node
 
 WORKDIR /app/apps/api
 EXPOSE 4000
-CMD ["node", "dist/server.js"]
+CMD ["./start.sh"]

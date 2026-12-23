@@ -4,7 +4,6 @@ services:
     runtime: docker
     dockerfilePath: ./infrastructure/docker/api/Dockerfile
     plan: free
-    dockerCommand: sh -c "node dist/db/migrate.js && node dist/server.js"
     healthCheckPath: /api/v1/health/live
     envVars:
       - key: NODE_ENV
