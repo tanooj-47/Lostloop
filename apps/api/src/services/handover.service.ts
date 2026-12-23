@@ -9,6 +9,7 @@ import type {
 import type { PoolClient } from "pg";
 import { getPool } from "../db/pool.js";
 import { AppError } from "../errors/app-error.js";
+import { canActAsStaffOnTarget, DEMO_USER_IDS, demoIsolationError } from "../utils/demo-isolation.js";
 import { recordNotificationEvent } from "./notifications/notification.service.js";
 import { enqueueNotificationOutboxBatch } from "./notifications/queue.js";
 
@@ -200,7 +201,7 @@ export async function listUserHandovers(
 }
 
 export async function listDisputedHandoversForModerator(
-  actor: { userId: string; role: UserRole },
+  actor: { userId: string; role: UserRole; isDemoStaff?: boolean },
 ): Promise<HandoverItem[]> {
   if (actor.role !== "MODERATOR" && actor.role !== "ADMIN") {
     throw new AppError("Moderator privileges required", {
@@ -210,10 +211,16 @@ export async function listDisputedHandoversForModerator(
   }
 
   const pool = getPool();
+  const demoFilter = actor.isDemoStaff
+    ? "AND h.finder_user_id = ANY($1::uuid[]) AND h.claimant_user_id = ANY($1::uuid[])"
+    : "";
+  const params = actor.isDemoStaff ? [DEMO_USER_IDS] : [];
   const res = await pool.query<HandoverJoinedRow>(
     `${HANDOVER_SELECT_SQL}
      WHERE h.status = 'DISPUTED'
+     ${demoFilter}
      ORDER BY h.disputed_at DESC NULLS LAST, h.updated_at DESC`,
+    params,
   );
 
   return res.rows.map((row) => mapHandoverRow(row, actor));
@@ -221,7 +228,7 @@ export async function listDisputedHandoversForModerator(
 
 export async function getHandoverById(
   handoverId: string,
-  actor: { userId: string; role: UserRole },
+  actor: { userId: string; role: UserRole; isDemoStaff?: boolean },
 ): Promise<HandoverItem> {
   const pool = getPool();
   const res = await pool.query<HandoverJoinedRow>(
@@ -237,7 +244,7 @@ export async function getHandoverById(
     });
   }
 
-  const isStaff = actor.role === "ADMIN" || actor.role === "MODERATOR";
+  const isStaff = canActAsStaffOnTarget(actor, row.finder_user_id, row.claimant_user_id);
   if (row.finder_user_id !== actor.userId && row.claimant_user_id !== actor.userId && !isStaff) {
     throw new AppError("You do not have permission to view this handover", {
       statusCode: 403,
@@ -589,7 +596,7 @@ export async function cancelHandover(
 
 export async function resolveDisputedHandover(
   handoverId: string,
-  moderator: { userId: string; role: UserRole },
+  moderator: { userId: string; role: UserRole; isDemoStaff?: boolean },
   input: { outcome: HandoverResolutionOutcome; resolutionNotes?: string | null },
 ): Promise<HandoverItem> {
   if (moderator.role !== "MODERATOR" && moderator.role !== "ADMIN") {
@@ -617,6 +624,9 @@ export async function resolveDisputedHandover(
     const handover = lockRes.rows[0];
     if (!handover) {
       throw new AppError("Handover not found", { statusCode: 404, code: "HANDOVER_NOT_FOUND" });
+    }
+    if (!canActAsStaffOnTarget(moderator, handover.finder_user_id, handover.claimant_user_id)) {
+      throw demoIsolationError("Demo staff cannot resolve handovers belonging to real users.");
     }
 
     if (handover.status !== "DISPUTED") {

@@ -15,6 +15,7 @@ import { getEnv } from "../../config/env.js";
 import { AppError } from "../../errors/app-error.js";
 import { optionalAuth, requireAuth, requireRole } from "../../middleware/auth.js";
 import { requireCsrf } from "../../middleware/csrf.js";
+import { assertDemoStaffAllowed } from "../../utils/demo-isolation.js";
 import { createAuthRateLimiter } from "../../middleware/rate-limit.js";
 import { validateBody } from "../../middleware/validate.js";
 import {
@@ -141,6 +142,10 @@ export function createReportsRouter(options?: { rateLimitMax?: number }) {
     requireRole("MODERATOR", "ADMIN"),
     async (req, res, next) => {
       try {
+        assertDemoStaffAllowed(
+          req.auth?.isDemoStaff,
+          "Demo staff accounts cannot trigger production-wide re-embedding.",
+        );
         const rawLimit = Number(req.query.batchSize ?? 25);
         const batchSize = Number.isFinite(rawLimit) ? rawLimit : 25;
         const result = await reembedOutdatedReports({ batchSize });

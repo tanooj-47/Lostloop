@@ -57,6 +57,7 @@ describe("Frontend Authentication & Profile Flows", () => {
   afterEach(() => {
     document.cookie = "lostloop_has_session=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it("validates registration form before calling API", async () => {
@@ -302,5 +303,58 @@ describe("Frontend Authentication & Profile Flows", () => {
     ).toBeInTheDocument();
     const verifyCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes("/auth/verify-email"));
     expect(verifyCalls).toHaveLength(1);
+  });
+
+  it("displays demo login credential suggestions on LoginPage and populates fields without auto-submitting", async () => {
+    vi.stubEnv("VITE_DEMO_ACCOUNTS_ENABLED", "true");
+    vi.stubEnv("VITE_DEMO_USER_EMAIL", "aarav.user@demo.lostloop.local");
+    vi.stubEnv("VITE_DEMO_MODERATOR_EMAIL", "meera.mod@demo.lostloop.local");
+    vi.stubEnv("VITE_DEMO_ADMIN_EMAIL", "vikram.admin@demo.lostloop.local");
+    vi.stubEnv("VITE_DEMO_PASSWORD", "DemoPass!2026");
+
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("/auth/login")) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: { accessToken: "tok", user: { ...mockUser, role: "MODERATOR" } },
+          }),
+        });
+      }
+      return Promise.resolve({
+        ok: false,
+        status: 401,
+        json: async () => ({ success: false, error: { code: "UNAUTHORIZED", message: "No session" } }),
+      });
+    });
+
+    renderWithAuth("/login", fetchMock);
+
+    expect(await screen.findByText("Demo Login Credentials")).toBeInTheDocument();
+    expect(screen.getByText(/aarav\.user@demo\.lostloop\.local/)).toBeInTheDocument();
+    expect(screen.getByText(/meera\.mod@demo\.lostloop\.local/)).toBeInTheDocument();
+    expect(screen.getByText(/vikram\.admin@demo\.lostloop\.local/)).toBeInTheDocument();
+
+    const useButtons = screen.getAllByRole("button", { name: "Use" });
+    expect(useButtons).toHaveLength(3);
+
+    // Click "Use" for MODERATOR (second button)
+    fireEvent.click(useButtons[1]!);
+
+    const emailInput = screen.getByLabelText("Email Address") as HTMLInputElement;
+    const passwordInput = screen.getByLabelText("Password") as HTMLInputElement;
+    expect(emailInput.value).toBe("meera.mod@demo.lostloop.local");
+    expect(passwordInput.value).toBe("DemoPass!2026");
+
+    // Must NOT auto-submit
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("/auth/login"))).toHaveLength(0);
+
+    // Manual Sign In submits with populated values
+    fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("/auth/login"))).toHaveLength(1);
+    });
   });
 });

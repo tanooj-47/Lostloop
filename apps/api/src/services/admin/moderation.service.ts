@@ -16,6 +16,12 @@ import type {
 import { getPool } from "../../db/pool.js";
 import { AppError } from "../../errors/app-error.js";
 import { isAccountEligible, isCurrentlySuspended } from "../../utils/account-eligibility.js";
+import {
+  DEMO_USER_IDS,
+  demoIsolationError,
+  isDemoSeedUserId,
+  PROTECTED_PRIMARY_DEMO_EMAILS,
+} from "../../utils/demo-isolation.js";
 import { resolveMatchesForReport } from "../matching/matching.service.js";
 import { recordAdminAuditLog } from "./audit.service.js";
 import { enqueueDetectionJob, recordDetectionJob } from "./detection-queue.service.js";
@@ -139,6 +145,7 @@ export async function listAdminReports(filters: {
   dateFrom?: string;
   dateTo?: string;
   includeDeleted?: boolean;
+  isDemoStaff?: boolean;
   page: number;
   limit: number;
 }): Promise<{
@@ -148,6 +155,11 @@ export async function listAdminReports(filters: {
   const pool = getPool();
   const conditions: string[] = [];
   const params: unknown[] = [];
+
+  if (filters.isDemoStaff) {
+    params.push(DEMO_USER_IDS);
+    conditions.push(`r.user_id = ANY($${params.length}::uuid[])`);
+  }
 
   if (!filters.includeDeleted) {
     conditions.push("r.deleted_at IS NULL");
@@ -276,7 +288,10 @@ export async function listAdminReports(filters: {
   };
 }
 
-export async function getAdminReportDetail(reportId: string): Promise<{
+export async function getAdminReportDetail(
+  reportId: string,
+  actor?: { isDemoStaff?: boolean },
+): Promise<{
   report: AdminModerationReportItem;
   moderationHistory: Array<{
     id: string;
@@ -336,6 +351,9 @@ export async function getAdminReportDetail(reportId: string): Promise<{
   if (!r) {
     throw new AppError("Report not found", { statusCode: 404, code: "REPORT_NOT_FOUND" });
   }
+  if (actor?.isDemoStaff && !isDemoSeedUserId(r.user_id)) {
+    throw demoIsolationError("Demo staff cannot inspect real user reports.");
+  }
   const imagesMap = await fetchReportImagesMap([r.id]);
 
   const histRes = await pool.query<{
@@ -355,6 +373,7 @@ export async function getAdminReportDetail(reportId: string): Promise<{
 
   const casesRes = await listModerationQueue({
     targetReportId: reportId,
+    isDemoStaff: actor?.isDemoStaff,
     page: 1,
     limit: 50,
   });
@@ -397,7 +416,7 @@ export async function getAdminReportDetail(reportId: string): Promise<{
 
 export async function moderateReport(
   reportId: string,
-  actor: { userId: string; role: UserRole },
+  actor: { userId: string; role: UserRole; isDemoStaff?: boolean },
   input: {
     action: "APPROVE" | "HIDE" | "RESTORE" | "REJECT" | "REMOVE";
     reason: string;
@@ -424,6 +443,9 @@ export async function moderateReport(
     const report = repRes.rows[0];
     if (!report) {
       throw new AppError("Report not found", { statusCode: 404, code: "REPORT_NOT_FOUND" });
+    }
+    if (actor.isDemoStaff && !isDemoSeedUserId(report.user_id)) {
+      throw demoIsolationError("Demo staff cannot moderate reports belonging to real users.");
     }
 
     const cur = report.moderation_status;
@@ -547,6 +569,7 @@ export async function listModerationQueue(filters: {
   sourceType?: ModerationCaseSource;
   priority?: AlertSeverity;
   targetReportId?: string;
+  isDemoStaff?: boolean;
   page: number;
   limit: number;
 }): Promise<{
@@ -556,6 +579,11 @@ export async function listModerationQueue(filters: {
   const pool = getPool();
   const conditions: string[] = ["TRUE"];
   const params: unknown[] = [];
+
+  if (filters.isDemoStaff) {
+    params.push(DEMO_USER_IDS);
+    conditions.push(`mc.target_user_id = ANY($${params.length}::uuid[])`);
+  }
 
   if (filters.status) {
     params.push(filters.status);
@@ -708,15 +736,15 @@ export async function getModerationCaseById(caseId: string): Promise<ModerationC
 
 export async function updateModerationCase(
   caseId: string,
-  actor: { userId: string; role: UserRole },
+  actor: { userId: string; role: UserRole; isDemoStaff?: boolean },
   input: { status: "IN_REVIEW" | "RESOLVED" | "DISMISSED"; notes: string },
 ): Promise<ModerationCaseItem> {
   const pool = getPool();
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const existing = await client.query<{ status: ModerationCaseStatus }>(
-      `SELECT status FROM moderation_cases WHERE id = $1 FOR UPDATE`,
+    const existing = await client.query<{ status: ModerationCaseStatus; target_user_id: string | null }>(
+      `SELECT status, target_user_id FROM moderation_cases WHERE id = $1 FOR UPDATE`,
       [caseId],
     );
     const row = existing.rows[0];
@@ -725,6 +753,9 @@ export async function updateModerationCase(
         statusCode: 404,
         code: "MODERATION_CASE_NOT_FOUND",
       });
+    }
+    if (actor.isDemoStaff && !isDemoSeedUserId(row.target_user_id)) {
+      throw demoIsolationError("Demo staff cannot update moderation cases for real users.");
     }
     if (row.status === "RESOLVED" || row.status === "DISMISSED") {
       throw new AppError(`Moderation case is already ${row.status}`, {
@@ -777,6 +808,7 @@ export async function listAdminUsers(filters: {
   role?: UserRole;
   isActive?: boolean;
   minViolations?: number;
+  isDemoStaff?: boolean;
   page: number;
   limit: number;
 }): Promise<{
@@ -786,6 +818,11 @@ export async function listAdminUsers(filters: {
   const pool = getPool();
   const conditions: string[] = ["TRUE"];
   const params: unknown[] = [];
+
+  if (filters.isDemoStaff) {
+    params.push(DEMO_USER_IDS);
+    conditions.push(`u.id = ANY($${params.length}::uuid[])`);
+  }
 
   if (filters.q) {
     params.push(`%${filters.q}%`);
@@ -881,7 +918,10 @@ export async function listAdminUsers(filters: {
   };
 }
 
-export async function getAdminUserDetail(userId: string) {
+export async function getAdminUserDetail(userId: string, actor?: { isDemoStaff?: boolean }) {
+  if (actor?.isDemoStaff && !isDemoSeedUserId(userId)) {
+    throw demoIsolationError("Demo staff cannot inspect real user accounts.");
+  }
   const pool = getPool();
   const userRes = await pool.query<{
     id: string;
@@ -975,7 +1015,7 @@ export async function getAdminUserDetail(userId: string) {
 
 export async function updateUserRestriction(
   targetUserId: string,
-  actor: { userId: string; role: UserRole },
+  actor: { userId: string; role: UserRole; isDemoStaff?: boolean },
   input: {
     action: "SUSPEND" | "REINSTATE";
     reason: string;
@@ -1005,13 +1045,14 @@ export async function updateUserRestriction(
     await client.query("BEGIN");
     const targetRes = await client.query<{
       id: string;
+      email: string;
       role: UserRole;
       is_active: boolean;
       is_suspended: boolean;
       suspended_until: Date | null;
       db_now: Date;
     }>(
-      `SELECT id, role, is_active, is_suspended, suspended_until, NOW() AS db_now
+      `SELECT id, email, role, is_active, is_suspended, suspended_until, NOW() AS db_now
        FROM users
        WHERE id = $1
        FOR UPDATE`,
@@ -1026,6 +1067,15 @@ export async function updateUserRestriction(
         statusCode: 403,
         code: "FORBIDDEN",
       });
+    }
+    if (actor.isDemoStaff && !isDemoSeedUserId(target.id)) {
+      throw demoIsolationError("Demo administrator cannot suspend or reinstate real user accounts.");
+    }
+    if (input.action === "SUSPEND" && PROTECTED_PRIMARY_DEMO_EMAILS.has(target.email.toLowerCase())) {
+      throw new AppError(
+        "Primary shared demo login accounts cannot be suspended. Test suspension on secondary demo users instead.",
+        { statusCode: 403, code: "DEMO_ACCOUNT_PROTECTED" },
+      );
     }
 
     if (input._syncHooks?.onUserLockAcquired) {

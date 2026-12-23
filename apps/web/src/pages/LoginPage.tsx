@@ -5,6 +5,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from "../components/ui/C
 import { Input } from "../components/ui/Input.js";
 import { useAuth } from "../context/AuthContext.js";
 import { ApiClientError } from "../lib/api-client.js";
+import { getDemoCredentialSuggestions } from "../lib/demo-accounts.js";
 
 export function LoginPage() {
   const { login } = useAuth();
@@ -18,6 +19,25 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [needsVerification, setNeedsVerification] = useState(false);
+  const [copiedRole, setCopiedRole] = useState<string | null>(null);
+  const demoAccounts = getDemoCredentialSuggestions();
+
+  const handleUseDemo = (demoEmail: string, demoPassword: string) => {
+    setError(null);
+    setNeedsVerification(false);
+    setEmail(demoEmail);
+    setPassword(demoPassword);
+  };
+
+  const handleCopyDemo = async (role: string, demoEmail: string, demoPassword: string) => {
+    try {
+      await navigator.clipboard?.writeText(`${demoEmail} / ${demoPassword}`);
+      setCopiedRole(role);
+      setTimeout(() => setCopiedRole((prev) => (prev === role ? null : prev)), 1500);
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts; fall back to Use action
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -115,6 +135,45 @@ export function LoginPage() {
             </Link>
           </span>
         </div>
+
+        {demoAccounts.length > 0 ? (
+          <section className="ll-demo-box" aria-label="Demo login credentials">
+            <div className="ll-demo-box-header">
+              <strong>Demo Login Credentials</strong>
+              <span>Shared demo accounts — changes may be visible to other visitors.</span>
+            </div>
+            <div className="ll-demo-list">
+              {demoAccounts.map((acc) => (
+                <div key={acc.role} className="ll-demo-row">
+                  <div className="ll-demo-meta">
+                    <span className="ll-badge ll-badge--neutral">{acc.role}</span>
+                    <code className="ll-demo-cred">
+                      {acc.email} · {acc.password}
+                    </code>
+                  </div>
+                  <div className="ll-demo-actions">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void handleCopyDemo(acc.role, acc.email, acc.password)}
+                    >
+                      {copiedRole === acc.role ? "Copied" : "Copy"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => handleUseDemo(acc.email, acc.password)}
+                    >
+                      Use
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
       </Card>
     </div>
   );

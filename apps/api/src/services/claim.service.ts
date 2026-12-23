@@ -11,6 +11,7 @@ import type {
 import { getEnv } from "../config/env.js";
 import { getPool } from "../db/pool.js";
 import { AppError } from "../errors/app-error.js";
+import { canActAsStaffOnTarget } from "../utils/demo-isolation.js";
 import { detectValidatedImageType } from "../utils/image-validation.js";
 import { createHandoverForApprovedClaim } from "./handover.service.js";
 import { markMatchClaimSubmitted, resolveMatchesForReport } from "./matching/matching.service.js";
@@ -128,11 +129,11 @@ async function fetchAttachmentsForClaim(claimId: string): Promise<ClaimEvidenceA
 
 function assertClaimParticipantOrStaff(
   row: { claimant_user_id: string; report_owner_id: string },
-  actor: { userId: string; role: UserRole },
+  actor: { userId: string; role: UserRole; isDemoStaff?: boolean },
 ): { isClaimant: boolean; canReview: boolean } {
   const isClaimant = row.claimant_user_id === actor.userId;
   const isReportOwner = row.report_owner_id === actor.userId;
-  const isStaff = actor.role === "ADMIN" || actor.role === "MODERATOR";
+  const isStaff = canActAsStaffOnTarget(actor, row.claimant_user_id, row.report_owner_id);
 
   if (!isClaimant && !isReportOwner && !isStaff) {
     throw new AppError("You do not have permission to access this claim", {
@@ -435,7 +436,7 @@ export async function listReportClaims(
     throw new AppError("Report not found", { statusCode: 404, code: "REPORT_NOT_FOUND" });
   }
 
-  const isStaff = actor.role === "ADMIN" || actor.role === "MODERATOR";
+  const isStaff = canActAsStaffOnTarget(actor, report.user_id);
   if (report.user_id !== actor.userId && !isStaff) {
     throw new AppError("Only the FOUND report owner can view claims for this report", {
       statusCode: 403,
@@ -646,7 +647,7 @@ export async function decideClaim(
       throw new AppError("Claim not found", { statusCode: 404, code: "CLAIM_NOT_FOUND" });
     }
 
-    const isStaff = actor.role === "ADMIN" || actor.role === "MODERATOR";
+    const isStaff = canActAsStaffOnTarget(actor, report.user_id, claim.claimant_user_id);
     if (report.user_id !== actor.userId && !isStaff) {
       throw new AppError("Only the FOUND report owner can review this claim", {
         statusCode: 403,

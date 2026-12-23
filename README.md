@@ -172,3 +172,7 @@ pytest
   Ensure Docker Desktop is running and the Linux engine is active before running `docker compose up -d`.
 - **API `/api/v1/health` returns HTTP `503`:**
   Verify `lostloop-postgres` and `lostloop-redis` are healthy (`docker compose ps`) and that `pnpm db:migrate` has been run so `vector` and `postgis` extensions are enabled.
+
+## Demonstration Access & Seeding
+
+- See [docs/DEMO_ENVIRONMENT.md](docs/DEMO_ENVIRONMENT.md) for supported roles (`USER`, `MODERATOR`, `ADMIN`), login credential suggestions configuration (`VITE_DEMO_ACCOUNTS_ENABLED`), and idempotent demo seeding (`pnpm --filter @lostloop/api db:seed-demo`).

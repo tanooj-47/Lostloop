@@ -6,6 +6,7 @@ import type {
 } from "@lostloop/shared";
 import { getPool } from "../../db/pool.js";
 import { AppError } from "../../errors/app-error.js";
+import { DEMO_USER_IDS } from "../../utils/demo-isolation.js";
 
 function validateUtcDateString(value: string, field: string): void {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -54,8 +55,9 @@ function buildUtcHalfOpenFilter(
 export async function getAdminAnalyticsOverview(filters: {
   from?: string;
   to?: string;
+  isDemoStaff?: boolean;
 }): Promise<AdminAnalyticsOverview> {
-  const { from, to } = filters;
+  const { from, to, isDemoStaff } = filters;
   if (from) validateUtcDateString(from, "from");
   if (to) validateUtcDateString(to, "to");
   if (from && to && from > to) {
@@ -70,6 +72,11 @@ export async function getAdminAnalyticsOverview(filters: {
   // 1. Users: created_at in range for registrations; genuine last_activity_at for active users; non-expired suspensions
   const userParams: unknown[] = [];
   const userCreatedWhere = buildUtcHalfOpenFilter("created_at", from, to, userParams);
+  let userDemoWhere = "TRUE";
+  if (isDemoStaff) {
+    userParams.push(DEMO_USER_IDS);
+    userDemoWhere = `id = ANY($${userParams.length}::uuid[])`;
+  }
   const usersRes = await pool.query<{
     total_registered: string;
     active_7d: string;
@@ -99,7 +106,8 @@ export async function getAdminAnalyticsOverview(filters: {
          WHERE is_active = TRUE
            AND (is_suspended = FALSE OR (suspended_until IS NOT NULL AND suspended_until <= NOW()))
        )::text AS currently_eligible
-     FROM users`,
+     FROM users
+     WHERE ${userDemoWhere}`,
     userParams,
   );
   const uRow = usersRes.rows[0]!;
@@ -107,6 +115,11 @@ export async function getAdminAnalyticsOverview(filters: {
   // 2. Reports: filtered by created_at UTC half-open interval; public-visible lifecycle counts exclude HIDDEN/REJECTED/REMOVED
   const repParams: unknown[] = [];
   const repCreatedWhere = buildUtcHalfOpenFilter("created_at", from, to, repParams);
+  let repDemoWhere = "TRUE";
+  if (isDemoStaff) {
+    repParams.push(DEMO_USER_IDS);
+    repDemoWhere = `user_id = ANY($${repParams.length}::uuid[])`;
+  }
   const reportsRes = await pool.query<{
     total_lost: string;
     total_found: string;
@@ -156,25 +169,37 @@ export async function getAdminAnalyticsOverview(filters: {
          WHERE (moderation_status IN ('HIDDEN', 'REJECTED', 'REMOVED') OR deleted_at IS NOT NULL)
            AND ${repCreatedWhere}
        )::text AS moderated_count
-     FROM item_reports`,
+     FROM item_reports
+     WHERE ${repDemoWhere}`,
     repParams,
   );
   const rRow = reportsRes.rows[0]!;
 
   const flagParams: unknown[] = [];
   const flagCreatedWhere = buildUtcHalfOpenFilter("created_at", from, to, flagParams);
+  let flagDemoWhere = "TRUE";
+  if (isDemoStaff) {
+    flagParams.push(DEMO_USER_IDS);
+    flagDemoWhere = `target_user_id = ANY($${flagParams.length}::uuid[])`;
+  }
   const flaggedRes = await pool.query<{ flagged_count: string }>(
     `SELECT COUNT(DISTINCT target_report_id)::text AS flagged_count
      FROM moderation_cases
      WHERE target_report_id IS NOT NULL
        AND source_type IN ('USER_FLAG', 'AUTO_FLAG')
-       AND ${flagCreatedWhere}`,
+       AND ${flagCreatedWhere}
+       AND ${flagDemoWhere}`,
     flagParams,
   );
 
   // 3. Claims: filtered by submitted_at
   const claimParams: unknown[] = [];
   const claimSubmittedWhere = buildUtcHalfOpenFilter("submitted_at", from, to, claimParams);
+  let claimDemoWhere = "TRUE";
+  if (isDemoStaff) {
+    claimParams.push(DEMO_USER_IDS);
+    claimDemoWhere = `claimant_user_id = ANY($${claimParams.length}::uuid[])`;
+  }
   const claimsRes = await pool.query<{
     total_submitted: string;
     pending_count: string;
@@ -188,7 +213,8 @@ export async function getAdminAnalyticsOverview(filters: {
        COUNT(*) FILTER (WHERE status = 'APPROVED' AND ${claimSubmittedWhere})::text AS approved_count,
        COUNT(*) FILTER (WHERE status = 'REJECTED' AND ${claimSubmittedWhere})::text AS rejected_count,
        COUNT(*) FILTER (WHERE status = 'WITHDRAWN' AND ${claimSubmittedWhere})::text AS withdrawn_count
-     FROM claims`,
+     FROM claims
+     WHERE ${claimDemoWhere}`,
     claimParams,
   );
   const cRow = claimsRes.rows[0]!;
@@ -197,6 +223,11 @@ export async function getAdminAnalyticsOverview(filters: {
   const handoverParams: unknown[] = [];
   const handoverResolvedWhere = buildUtcHalfOpenFilter("resolved_at", from, to, handoverParams);
   const handoverDisputedWhere = buildUtcHalfOpenFilter("disputed_at", from, to, handoverParams);
+  let handoverDemoWhere = "TRUE";
+  if (isDemoStaff) {
+    handoverParams.push(DEMO_USER_IDS);
+    handoverDemoWhere = `(finder_user_id = ANY($${handoverParams.length}::uuid[]) AND claimant_user_id = ANY($${handoverParams.length}::uuid[]))`;
+  }
   const handoversRes = await pool.query<{
     resolved_count: string;
     disputed_count: string;
@@ -208,7 +239,8 @@ export async function getAdminAnalyticsOverview(filters: {
        COUNT(*) FILTER (
          WHERE status = 'DISPUTED' AND disputed_at IS NOT NULL AND ${handoverDisputedWhere}
        )::text AS disputed_count
-     FROM item_handovers`,
+     FROM item_handovers
+     WHERE ${handoverDemoWhere}`,
     handoverParams,
   );
   const hRow = handoversRes.rows[0]!;
@@ -216,6 +248,11 @@ export async function getAdminAnalyticsOverview(filters: {
   // 5. Moderation: OPEN/IN_REVIEW are current-state snapshots; RESOLVED/DISMISSED & avgResolutionHours use resolved_at
   const modParams: unknown[] = [];
   const modResolvedWhere = buildUtcHalfOpenFilter("resolved_at", from, to, modParams);
+  let modDemoWhere = "TRUE";
+  if (isDemoStaff) {
+    modParams.push(DEMO_USER_IDS);
+    modDemoWhere = `target_user_id = ANY($${modParams.length}::uuid[])`;
+  }
   const modRes = await pool.query<{
     open_count: string;
     in_review_count: string;
@@ -233,7 +270,8 @@ export async function getAdminAnalyticsOverview(filters: {
          FILTER (WHERE status IN ('RESOLVED', 'DISMISSED') AND resolved_at IS NOT NULL AND ${modResolvedWhere}),
          2
        )::text AS avg_res_hours
-     FROM moderation_cases`,
+     FROM moderation_cases
+     WHERE ${modDemoWhere}`,
     modParams,
   );
   const mRow = modRes.rows[0]!;
@@ -247,7 +285,9 @@ export async function getAdminAnalyticsOverview(filters: {
     `SELECT severity, status, COUNT(*)::text AS cnt
      FROM suspicious_activity_alerts
      WHERE status IN ('OPEN', 'UNDER_REVIEW')
+       ${isDemoStaff ? "AND target_user_id = ANY($1::uuid[])" : ""}
      GROUP BY severity, status`,
+    isDemoStaff ? [DEMO_USER_IDS] : [],
   );
   const bySeverity: Record<AlertSeverity, number> = {
     LOW: 0,
@@ -267,6 +307,11 @@ export async function getAdminAnalyticsOverview(filters: {
   const alertPeriodParams: unknown[] = [];
   const alertCreatedWhere = buildUtcHalfOpenFilter("created_at", from, to, alertPeriodParams);
   const alertResolvedWhere = buildUtcHalfOpenFilter("resolved_at", from, to, alertPeriodParams);
+  let alertDemoWhere = "TRUE";
+  if (isDemoStaff) {
+    alertPeriodParams.push(DEMO_USER_IDS);
+    alertDemoWhere = `target_user_id = ANY($${alertPeriodParams.length}::uuid[])`;
+  }
   const alertPeriodRes = await pool.query<{
     created_in_range: string;
     resolved_in_range: string;
@@ -282,7 +327,8 @@ export async function getAdminAnalyticsOverview(filters: {
          FILTER (WHERE status IN ('RESOLVED', 'DISMISSED') AND resolved_at IS NOT NULL AND ${alertResolvedWhere}),
          2
        )::text AS avg_res_hours
-     FROM suspicious_activity_alerts`,
+     FROM suspicious_activity_alerts
+     WHERE ${alertDemoWhere}`,
     alertPeriodParams,
   );
   const apRow = alertPeriodRes.rows[0]!;
@@ -290,12 +336,18 @@ export async function getAdminAnalyticsOverview(filters: {
   // 7. Distributions (non-deleted, non-hidden/rejected/removed reports in range)
   const distParams: unknown[] = [];
   const distCreatedWhere = buildUtcHalfOpenFilter("created_at", from, to, distParams);
+  let distDemoWhere = "TRUE";
+  if (isDemoStaff) {
+    distParams.push(DEMO_USER_IDS);
+    distDemoWhere = `user_id = ANY($${distParams.length}::uuid[])`;
+  }
   const catRes = await pool.query<{ category: ReportCategory; cnt: string }>(
     `SELECT category, COUNT(*)::text AS cnt
      FROM item_reports
      WHERE deleted_at IS NULL
        AND moderation_status NOT IN ('HIDDEN', 'REJECTED', 'REMOVED')
        AND ${distCreatedWhere}
+       AND ${distDemoWhere}
      GROUP BY category
      ORDER BY COUNT(*) DESC, category ASC`,
     distParams,
@@ -307,6 +359,7 @@ export async function getAdminAnalyticsOverview(filters: {
      WHERE deleted_at IS NULL
        AND moderation_status NOT IN ('HIDDEN', 'REJECTED', 'REMOVED')
        AND ${distCreatedWhere}
+       AND ${distDemoWhere}
      GROUP BY status`,
     distParams,
   );
@@ -316,6 +369,11 @@ export async function getAdminAnalyticsOverview(filters: {
     from || to
       ? buildUtcHalfOpenFilter("created_at", from, to, trendParams)
       : "created_at >= NOW() - INTERVAL '30 days'";
+  let trendDemoWhere = "TRUE";
+  if (isDemoStaff) {
+    trendParams.push(DEMO_USER_IDS);
+    trendDemoWhere = `user_id = ANY($${trendParams.length}::uuid[])`;
+  }
   const trendRes = await pool.query<{ day: string; lost: string; found: string }>(
     `SELECT
        TO_CHAR(DATE_TRUNC('day', created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day,
@@ -325,6 +383,7 @@ export async function getAdminAnalyticsOverview(filters: {
      WHERE deleted_at IS NULL
        AND moderation_status NOT IN ('HIDDEN', 'REJECTED', 'REMOVED')
        AND ${trendDateWhere}
+       AND ${trendDemoWhere}
      GROUP BY 1
      ORDER BY 1 ASC`,
     trendParams,
@@ -332,18 +391,23 @@ export async function getAdminAnalyticsOverview(filters: {
 
   // 8. Conversion: reports with matches & matches with submitted claims in period
   const convParams: unknown[] = [];
-  const convMatchWhere = buildUtcHalfOpenFilter("created_at", from, to, convParams);
+  const convMatchWhere = buildUtcHalfOpenFilter("m.created_at", from, to, convParams);
+  let convDemoJoin = "";
+  if (isDemoStaff) {
+    convParams.push(DEMO_USER_IDS);
+    convDemoJoin = `INNER JOIN item_reports lr ON lr.id = m.lost_report_id AND lr.user_id = ANY($${convParams.length}::uuid[]) INNER JOIN item_reports fr ON fr.id = m.found_report_id AND fr.user_id = ANY($${convParams.length}::uuid[])`;
+  }
   const convRes = await pool.query<{
     reports_with_matches: string;
     matches_with_claims: string;
   }>(
     `SELECT
        (SELECT COUNT(DISTINCT report_id) FROM (
-          SELECT lost_report_id AS report_id FROM report_matches WHERE ${convMatchWhere}
+          SELECT m.lost_report_id AS report_id FROM report_matches m ${convDemoJoin} WHERE ${convMatchWhere}
           UNION
-          SELECT found_report_id AS report_id FROM report_matches WHERE ${convMatchWhere}
+          SELECT m.found_report_id AS report_id FROM report_matches m ${convDemoJoin} WHERE ${convMatchWhere}
         ) rm)::text AS reports_with_matches,
-       (SELECT COUNT(*) FROM report_matches WHERE status IN ('CLAIM_SUBMITTED', 'RESOLVED') AND ${convMatchWhere})::text AS matches_with_claims`,
+       (SELECT COUNT(*) FROM report_matches m ${convDemoJoin} WHERE m.status IN ('CLAIM_SUBMITTED', 'RESOLVED') AND ${convMatchWhere})::text AS matches_with_claims`,
     convParams,
   );
   const convRow = convRes.rows[0]!;

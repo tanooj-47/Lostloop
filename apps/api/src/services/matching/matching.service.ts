@@ -17,6 +17,7 @@ import { recordNotificationEvent } from "../notifications/notification.service.j
 import { enqueueNotificationOutboxBatch } from "../notifications/queue.js";
 import { getPool } from "../../db/pool.js";
 import { AppError } from "../../errors/app-error.js";
+import { canActAsStaffOnTarget } from "../../utils/demo-isolation.js";
 import { getAiClient } from "../ai-client.js";
 import { getStorageProvider } from "../storage/index.js";
 import {
@@ -1088,7 +1089,7 @@ export async function listUserMatches(
 
 export async function getMatchById(
   matchId: string,
-  actor: { userId: string; role: UserRole },
+  actor: { userId: string; role: UserRole; isDemoStaff?: boolean },
 ): Promise<MatchItem> {
   const res = await getPool().query<MatchJoinedRow>(
     `${MATCH_SELECT_SQL} WHERE m.id = $1`,
@@ -1100,7 +1101,7 @@ export async function getMatchById(
   }
 
   const isParticipant = row.lost_user_id === actor.userId || row.found_user_id === actor.userId;
-  const isStaff = actor.role === "ADMIN" || actor.role === "MODERATOR";
+  const isStaff = canActAsStaffOnTarget(actor, row.lost_user_id, row.found_user_id);
   if (!isParticipant && !isStaff) {
     throw new AppError("You do not have permission to view this match", {
       statusCode: 403,
@@ -1114,7 +1115,7 @@ export async function getMatchById(
 
 export async function updateMatchStatus(
   matchId: string,
-  actor: { userId: string; role: UserRole },
+  actor: { userId: string; role: UserRole; isDemoStaff?: boolean },
   targetStatus: "VIEWED" | "DISMISSED",
 ): Promise<MatchItem> {
   const pool = getPool();
@@ -1137,7 +1138,7 @@ export async function updateMatchStatus(
   }
 
   const isParticipant = row.lost_user_id === actor.userId || row.found_user_id === actor.userId;
-  const isStaff = actor.role === "ADMIN" || actor.role === "MODERATOR";
+  const isStaff = canActAsStaffOnTarget(actor, row.lost_user_id, row.found_user_id);
   if (!isParticipant && !isStaff) {
     throw new AppError("You do not have permission to update this match", {
       statusCode: 403,
@@ -1158,7 +1159,7 @@ export async function updateMatchStatus(
 
 export async function listMatchesForReport(
   reportId: string,
-  actor: { userId: string; role: UserRole },
+  actor: { userId: string; role: UserRole; isDemoStaff?: boolean },
   includeDismissed = false,
 ): Promise<MatchItem[]> {
   const pool = getPool();
@@ -1171,7 +1172,7 @@ export async function listMatchesForReport(
     throw new AppError("Report not found", { statusCode: 404, code: "REPORT_NOT_FOUND" });
   }
 
-  const isStaff = actor.role === "ADMIN" || actor.role === "MODERATOR";
+  const isStaff = canActAsStaffOnTarget(actor, report.user_id);
   if (report.user_id !== actor.userId && !isStaff) {
     throw new AppError("Only the report owner can view AI matches for this report", {
       statusCode: 403,

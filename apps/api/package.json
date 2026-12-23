@@ -12,7 +12,8 @@
     "lint": "eslint src",
     "test": "vitest run --no-file-parallelism",
     "db:migrate": "tsx src/db/migrate.ts",
-    "db:bootstrap-admin": "tsx src/db/bootstrap-admin.ts"
+    "db:bootstrap-admin": "tsx src/db/bootstrap-admin.ts",
+    "db:seed-demo": "tsx src/db/seed-demo.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1194.0",

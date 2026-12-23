@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import type { AdminAuditLogItem, UserRole } from "@lostloop/shared";
 import { getPool } from "../../db/pool.js";
+import { DEMO_USER_IDS } from "../../utils/demo-isolation.js";
 
 export type AuditTargetType =
   | "REPORT"
@@ -43,6 +44,7 @@ export async function listAdminAuditLogs(filters: {
   targetType?: AuditTargetType;
   action?: string;
   actorUserId?: string;
+  isDemoStaff?: boolean;
   page: number;
   limit: number;
 }): Promise<{
@@ -52,6 +54,11 @@ export async function listAdminAuditLogs(filters: {
   const pool = getPool();
   const conditions: string[] = ["TRUE"];
   const params: unknown[] = [];
+
+  if (filters.isDemoStaff) {
+    params.push(DEMO_USER_IDS);
+    conditions.push(`l.actor_user_id = ANY($${params.length}::uuid[])`);
+  }
 
   if (filters.targetType) {
     params.push(filters.targetType);

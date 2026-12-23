@@ -59,6 +59,12 @@ export async function registerUser(input: {
   const pool = getPool();
   const client = await pool.connect();
   const email = normalizeEmail(input.email);
+  if (email.endsWith("@demo.lostloop.local")) {
+    throw new AppError("This email domain is reserved for demonstration accounts", {
+      statusCode: 400,
+      code: "RESERVED_DEMO_EMAIL",
+    });
+  }
   const fullName = input.fullName.trim();
   const passwordHash = await hashPassword(input.password);
   const rawVerificationToken = generateOpaqueToken();

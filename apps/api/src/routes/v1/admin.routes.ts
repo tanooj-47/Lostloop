@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
 import { requireCsrf } from "../../middleware/csrf.js";
 import { createAuthRateLimiter } from "../../middleware/rate-limit.js";
+import { assertDemoStaffAllowed } from "../../utils/demo-isolation.js";
 import { getAdminAnalyticsOverview } from "../../services/admin/analytics.service.js";
 import { listAdminAuditLogs, type AuditTargetType } from "../../services/admin/audit.service.js";
 import {
@@ -144,7 +145,7 @@ export function createAdminRouter(options?: { rateLimitMax?: number }) {
   router.get("/analytics", async (req, res, next) => {
     try {
       const query = analyticsQuerySchema.parse(req.query);
-      const data = await getAdminAnalyticsOverview(query);
+      const data = await getAdminAnalyticsOverview({ ...query, isDemoStaff: req.auth?.isDemoStaff });
       sendSuccess(req, res, data);
     } catch (err) {
       next(err);
@@ -155,7 +156,7 @@ export function createAdminRouter(options?: { rateLimitMax?: number }) {
   router.get("/reports", async (req, res, next) => {
     try {
       const query = adminReportsQuerySchema.parse(req.query);
-      const data = await listAdminReports(query);
+      const data = await listAdminReports({ ...query, isDemoStaff: req.auth?.isDemoStaff });
       sendSuccess(req, res, data);
     } catch (err) {
       next(err);
@@ -165,7 +166,7 @@ export function createAdminRouter(options?: { rateLimitMax?: number }) {
   router.get("/reports/:id", async (req, res, next) => {
     try {
       const id = uuidParamSchema.parse(req.params.id);
-      const data = await getAdminReportDetail(id);
+      const data = await getAdminReportDetail(id, req.auth);
       sendSuccess(req, res, data);
     } catch (err) {
       next(err);
@@ -187,7 +188,7 @@ export function createAdminRouter(options?: { rateLimitMax?: number }) {
   router.get("/moderation-queue", async (req, res, next) => {
     try {
       const query = moderationQueueQuerySchema.parse(req.query);
-      const data = await listModerationQueue(query);
+      const data = await listModerationQueue({ ...query, isDemoStaff: req.auth?.isDemoStaff });
       sendSuccess(req, res, data);
     } catch (err) {
       next(err);
@@ -209,7 +210,7 @@ export function createAdminRouter(options?: { rateLimitMax?: number }) {
   router.get("/users", async (req, res, next) => {
     try {
       const query = adminUsersQuerySchema.parse(req.query);
-      const data = await listAdminUsers(query);
+      const data = await listAdminUsers({ ...query, isDemoStaff: req.auth?.isDemoStaff });
       sendSuccess(req, res, data);
     } catch (err) {
       next(err);
@@ -219,7 +220,7 @@ export function createAdminRouter(options?: { rateLimitMax?: number }) {
   router.get("/users/:id", async (req, res, next) => {
     try {
       const id = uuidParamSchema.parse(req.params.id);
-      const data = await getAdminUserDetail(id);
+      const data = await getAdminUserDetail(id, req.auth);
       sendSuccess(req, res, data);
     } catch (err) {
       next(err);
@@ -255,6 +256,10 @@ export function createAdminRouter(options?: { rateLimitMax?: number }) {
 
   router.post("/suspicious-activity/scan", requireCsrf, sensitiveLimiter, async (req, res, next) => {
     try {
+      assertDemoStaffAllowed(
+        req.auth?.isDemoStaff,
+        "Demo staff accounts cannot trigger production-wide suspicious activity scans.",
+      );
       const data = await runSuspiciousActivityScan(req.auth!);
       sendSuccess(req, res, data);
     } catch (err) {
@@ -265,7 +270,7 @@ export function createAdminRouter(options?: { rateLimitMax?: number }) {
   router.get("/suspicious-activity", async (req, res, next) => {
     try {
       const query = alertsQuerySchema.parse(req.query);
-      const data = await listSuspiciousAlerts(query);
+      const data = await listSuspiciousAlerts({ ...query, isDemoStaff: req.auth?.isDemoStaff });
       sendSuccess(req, res, data);
     } catch (err) {
       next(err);
@@ -275,7 +280,7 @@ export function createAdminRouter(options?: { rateLimitMax?: number }) {
   router.get("/suspicious-activity/:id", async (req, res, next) => {
     try {
       const id = uuidParamSchema.parse(req.params.id);
-      const data = await getSuspiciousAlertById(id);
+      const data = await getSuspiciousAlertById(id, req.auth);
       sendSuccess(req, res, data);
     } catch (err) {
       next(err);
@@ -300,6 +305,7 @@ export function createAdminRouter(options?: { rateLimitMax?: number }) {
       const data = await listAdminAuditLogs({
         ...query,
         targetType: query.targetType as AuditTargetType | undefined,
+        isDemoStaff: req.auth?.isDemoStaff,
       });
       sendSuccess(req, res, data);
     } catch (err) {

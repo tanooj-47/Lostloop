@@ -11,6 +11,7 @@ import type {
 import { getEnv } from "../config/env.js";
 import { getPool } from "../db/pool.js";
 import { AppError } from "../errors/app-error.js";
+import { canActAsStaffOnTarget } from "../utils/demo-isolation.js";
 import { detectValidatedImageType } from "../utils/image-validation.js";
 import { resolveMatchesForReport } from "./matching/matching.service.js";
 import { enqueueReportMatching } from "./matching/queue.js";
@@ -120,10 +121,10 @@ async function fetchImagesByReportIds(reportIds: string[]): Promise<Map<string, 
 
 function assertReportAccess(
   reportUserId: string,
-  actor: { userId: string; role: UserRole },
+  actor: { userId: string; role: UserRole; isDemoStaff?: boolean },
 ): void {
   const isOwner = reportUserId === actor.userId;
-  const isPrivileged = actor.role === "ADMIN" || actor.role === "MODERATOR";
+  const isPrivileged = canActAsStaffOnTarget(actor, reportUserId);
   if (!isOwner && !isPrivileged) {
     throw new AppError("You do not have permission to modify this report", {
       statusCode: 403,
@@ -336,7 +337,7 @@ export async function listUserReports(
 
 export async function getReportById(
   reportId: string,
-  actor?: { userId: string; role: UserRole },
+  actor?: { userId: string; role: UserRole; isDemoStaff?: boolean },
 ): Promise<PublicItemReport | OwnerItemReport> {
   const pool = getPool();
   const res = await pool.query<ReportRow>(
@@ -358,7 +359,7 @@ export async function getReportById(
 
   const canViewPrivate =
     Boolean(actor) &&
-    (row.user_id === actor?.userId || actor?.role === "ADMIN" || actor?.role === "MODERATOR");
+    (row.user_id === actor?.userId || canActAsStaffOnTarget(actor, row.user_id));
 
   if (
     !canViewPrivate &&

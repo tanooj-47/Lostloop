@@ -5,6 +5,7 @@ import { getPool } from "../db/pool.js";
 import { AppError } from "../errors/app-error.js";
 import { assertAccountEligible, isAccountEligible } from "../utils/account-eligibility.js";
 import { verifyAccessToken } from "../utils/crypto.js";
+import { isDemoStaffAccount } from "../utils/demo-isolation.js";
 
 const pendingActivityUpdates = new Set<Promise<void>>();
 
@@ -56,6 +57,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     const pool = getPool();
     const result = await pool.query<{
       id: string;
+      email: string;
       role: UserRole;
       is_active: boolean;
       is_suspended: boolean;
@@ -63,7 +65,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       last_activity_at: Date | null;
       db_now: Date;
     }>(
-      `SELECT id, role, is_active, is_suspended, suspended_until, last_activity_at, NOW() AS db_now
+      `SELECT id, email, role, is_active, is_suspended, suspended_until, last_activity_at, NOW() AS db_now
        FROM users
        WHERE id = $1`,
       [payload.sub],
@@ -119,6 +121,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     req.auth = {
       userId: user.id,
       role: user.role,
+      isDemoStaff: isDemoStaffAccount(user.id, user.email),
     };
     next();
   } catch {
@@ -149,20 +152,25 @@ export async function optionalAuth(req: Request, _res: Response, next: NextFunct
     const pool = getPool();
     const result = await pool.query<{
       id: string;
+      email: string;
       role: UserRole;
       is_active: boolean;
       is_suspended: boolean;
       suspended_until: Date | null;
       db_now: Date;
     }>(
-      `SELECT id, role, is_active, is_suspended, suspended_until, NOW() AS db_now
+      `SELECT id, email, role, is_active, is_suspended, suspended_until, NOW() AS db_now
        FROM users
        WHERE id = $1`,
       [payload.sub],
     );
     const user = result.rows[0];
     if (user && isAccountEligible(user)) {
-      req.auth = { userId: user.id, role: user.role };
+      req.auth = {
+        userId: user.id,
+        role: user.role,
+        isDemoStaff: isDemoStaffAccount(user.id, user.email),
+      };
     }
   } catch {
     // Public route: ignore invalid optional token

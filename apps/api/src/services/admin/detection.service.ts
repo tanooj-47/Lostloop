@@ -6,6 +6,7 @@ import type {
 } from "@lostloop/shared";
 import { getPool } from "../../db/pool.js";
 import { AppError } from "../../errors/app-error.js";
+import { DEMO_USER_IDS, demoIsolationError, isDemoSeedUserId } from "../../utils/demo-isolation.js";
 import { recordAdminAuditLog } from "./audit.service.js";
 
 export const DETECTION_RULE_CODES = [
@@ -467,6 +468,7 @@ export async function listSuspiciousAlerts(filters: {
   severity?: AlertSeverity;
   ruleCode?: string;
   targetUserId?: string;
+  isDemoStaff?: boolean;
   page: number;
   limit: number;
 }): Promise<{
@@ -476,6 +478,11 @@ export async function listSuspiciousAlerts(filters: {
   const pool = getPool();
   const conditions: string[] = ["TRUE"];
   const params: unknown[] = [];
+
+  if (filters.isDemoStaff) {
+    params.push(DEMO_USER_IDS);
+    conditions.push(`a.target_user_id = ANY($${params.length}::uuid[])`);
+  }
 
   if (filters.status) {
     params.push(filters.status);
@@ -570,6 +577,7 @@ export async function listSuspiciousAlerts(filters: {
 
 export async function getSuspiciousAlertById(
   alertId: string,
+  actor?: { isDemoStaff?: boolean },
 ): Promise<SuspiciousActivityAlertItem> {
   const res = await getPool().query<{
     id: string;
@@ -608,6 +616,9 @@ export async function getSuspiciousAlertById(
       code: "ALERT_NOT_FOUND",
     });
   }
+  if (actor?.isDemoStaff && !isDemoSeedUserId(r.target_user_id)) {
+    throw demoIsolationError("Demo staff cannot inspect suspicious activity alerts for real users.");
+  }
   return {
     id: r.id,
     ruleCode: r.rule_code,
@@ -630,15 +641,15 @@ export async function getSuspiciousAlertById(
 
 export async function updateSuspiciousAlert(
   alertId: string,
-  actor: { userId: string; role: UserRole },
+  actor: { userId: string; role: UserRole; isDemoStaff?: boolean },
   input: { status: "UNDER_REVIEW" | "RESOLVED" | "DISMISSED"; notes: string },
 ): Promise<SuspiciousActivityAlertItem> {
   const pool = getPool();
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const existing = await client.query<{ status: SuspiciousAlertStatus }>(
-      `SELECT status FROM suspicious_activity_alerts WHERE id = $1 FOR UPDATE`,
+    const existing = await client.query<{ status: SuspiciousAlertStatus; target_user_id: string | null }>(
+      `SELECT status, target_user_id FROM suspicious_activity_alerts WHERE id = $1 FOR UPDATE`,
       [alertId],
     );
     const row = existing.rows[0];
@@ -647,6 +658,9 @@ export async function updateSuspiciousAlert(
         statusCode: 404,
         code: "ALERT_NOT_FOUND",
       });
+    }
+    if (actor.isDemoStaff && !isDemoSeedUserId(row.target_user_id)) {
+      throw demoIsolationError("Demo staff cannot update suspicious activity alerts for real users.");
     }
     if (row.status === "RESOLVED" || row.status === "DISMISSED") {
       throw new AppError(`Alert is already ${row.status}`, {
