@@ -305,13 +305,7 @@ describe("Frontend Authentication & Profile Flows", () => {
     expect(verifyCalls).toHaveLength(1);
   });
 
-  it("displays demo login credential suggestions on LoginPage and populates fields without auto-submitting", async () => {
-    vi.stubEnv("VITE_DEMO_ACCOUNTS_ENABLED", "true");
-    vi.stubEnv("VITE_DEMO_USER_EMAIL", "aarav.user@demo.lostloop.local");
-    vi.stubEnv("VITE_DEMO_MODERATOR_EMAIL", "meera.mod@demo.lostloop.local");
-    vi.stubEnv("VITE_DEMO_ADMIN_EMAIL", "vikram.admin@demo.lostloop.local");
-    vi.stubEnv("VITE_DEMO_PASSWORD", "DemoPass!2026");
-
+  it("displays Try a demo account panel when enabled, supports Use & Copy without auto-submit, and hides when disabled", async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.includes("/auth/login")) {
         return Promise.resolve({
@@ -319,7 +313,7 @@ describe("Frontend Authentication & Profile Flows", () => {
           status: 200,
           json: async () => ({
             success: true,
-            data: { accessToken: "tok", user: { ...mockUser, role: "MODERATOR" } },
+            data: { accessToken: "tok", user: { ...mockUser, role: "ADMIN" } },
           }),
         });
       }
@@ -330,28 +324,61 @@ describe("Frontend Authentication & Profile Flows", () => {
       });
     });
 
+    // 1. Absent when disabled
+    vi.stubEnv("VITE_DEMO_ACCOUNTS_ENABLED", "false");
+    const firstRender = renderWithAuth("/login", fetchMock);
+    expect(await screen.findByText("Sign in to LostLoop")).toBeInTheDocument();
+    expect(screen.queryByText("Try a demo account")).not.toBeInTheDocument();
+    firstRender.unmount();
+
+    // 2. Visible when enabled with all three roles and descriptions
+    vi.stubEnv("VITE_DEMO_ACCOUNTS_ENABLED", "true");
+    vi.stubEnv("VITE_DEMO_USER_EMAIL", "aarav.user@demo.lostloop.local");
+    vi.stubEnv("VITE_DEMO_MODERATOR_EMAIL", "meera.mod@demo.lostloop.local");
+    vi.stubEnv("VITE_DEMO_ADMIN_EMAIL", "vikram.admin@demo.lostloop.local");
+    vi.stubEnv("VITE_DEMO_PASSWORD", "DemoPass!2026");
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
     renderWithAuth("/login", fetchMock);
 
-    expect(await screen.findByText("Demo Login Credentials")).toBeInTheDocument();
-    expect(screen.getByText(/aarav\.user@demo\.lostloop\.local/)).toBeInTheDocument();
-    expect(screen.getByText(/meera\.mod@demo\.lostloop\.local/)).toBeInTheDocument();
-    expect(screen.getByText(/vikram\.admin@demo\.lostloop\.local/)).toBeInTheDocument();
-
-    const useButtons = screen.getAllByRole("button", { name: "Use" });
-    expect(useButtons).toHaveLength(3);
-
-    // Click "Use" for MODERATOR (second button)
-    fireEvent.click(useButtons[1]!);
+    expect(await screen.findByText("Try a demo account")).toBeInTheDocument();
+    expect(screen.getByText(/Explore reporting and matching/)).toBeInTheDocument();
+    expect(screen.getByText(/Explore moderation features/)).toBeInTheDocument();
+    expect(screen.getByText(/Explore administrative features/)).toBeInTheDocument();
 
     const emailInput = screen.getByLabelText("Email Address") as HTMLInputElement;
     const passwordInput = screen.getByLabelText("Password") as HTMLInputElement;
+
+    // 3. USER Use fills email + password without submitting
+    fireEvent.click(screen.getByRole("button", { name: "Use USER demo account" }));
+    expect(emailInput.value).toBe("aarav.user@demo.lostloop.local");
+    expect(passwordInput.value).toBe("DemoPass!2026");
+
+    // 4. MODERATOR Use fills email + password without submitting
+    fireEvent.click(screen.getByRole("button", { name: "Use MODERATOR demo account" }));
     expect(emailInput.value).toBe("meera.mod@demo.lostloop.local");
+    expect(passwordInput.value).toBe("DemoPass!2026");
+
+    // 5. ADMIN Use fills email + password without submitting
+    fireEvent.click(screen.getByRole("button", { name: "Use ADMIN demo account" }));
+    expect(emailInput.value).toBe("vikram.admin@demo.lostloop.local");
     expect(passwordInput.value).toBe("DemoPass!2026");
 
     // Must NOT auto-submit
     expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("/auth/login"))).toHaveLength(0);
 
-    // Manual Sign In submits with populated values
+    // 6. Copy copies ONLY the email without exposing the password
+    fireEvent.click(screen.getByRole("button", { name: "Copy MODERATOR email" }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith("meera.mod@demo.lostloop.local");
+    });
+
+    // 7. Manual Sign In submits with populated values
     fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
     await waitFor(() => {
       expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("/auth/login"))).toHaveLength(1);

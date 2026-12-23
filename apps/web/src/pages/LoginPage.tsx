@@ -29,9 +29,9 @@ export function LoginPage() {
     setPassword(demoPassword);
   };
 
-  const handleCopyDemo = async (role: string, demoEmail: string, demoPassword: string) => {
+  const handleCopyDemo = async (role: string, demoEmail: string) => {
     try {
-      await navigator.clipboard?.writeText(`${demoEmail} / ${demoPassword}`);
+      await navigator.clipboard?.writeText(demoEmail);
       setCopiedRole(role);
       setTimeout(() => setCopiedRole((prev) => (prev === role ? null : prev)), 1500);
     } catch {
@@ -137,26 +137,26 @@ export function LoginPage() {
         </div>
 
         {demoAccounts.length > 0 ? (
-          <section className="ll-demo-box" aria-label="Demo login credentials">
+          <section className="ll-demo-box" aria-label="Try a demo account">
             <div className="ll-demo-box-header">
-              <strong>Demo Login Credentials</strong>
-              <span>Shared demo accounts — changes may be visible to other visitors.</span>
+              <strong>Try a demo account</strong>
+              <span>Public demo accounts — changes may be visible to other visitors.</span>
             </div>
             <div className="ll-demo-list">
               {demoAccounts.map((acc) => (
                 <div key={acc.role} className="ll-demo-row">
                   <div className="ll-demo-meta">
                     <span className="ll-badge ll-badge--neutral">{acc.role}</span>
-                    <code className="ll-demo-cred">
-                      {acc.email} · {acc.password}
-                    </code>
+                    <span className="ll-demo-desc">{acc.description}</span>
+                    <code className="ll-demo-cred">{acc.email}</code>
                   </div>
                   <div className="ll-demo-actions">
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => void handleCopyDemo(acc.role, acc.email, acc.password)}
+                      aria-label={`Copy ${acc.role} email`}
+                      onClick={() => void handleCopyDemo(acc.role, acc.email)}
                     >
                       {copiedRole === acc.role ? "Copied" : "Copy"}
                     </Button>
@@ -164,6 +164,7 @@ export function LoginPage() {
                       type="button"
                       variant="secondary"
                       size="sm"
+                      aria-label={`Use ${acc.role} demo account`}
                       onClick={() => handleUseDemo(acc.email, acc.password)}
                     >
                       Use
